@@ -5,6 +5,7 @@ import * as db from './db.js';
 import { parsePdf } from './pdf.js';
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
+import { openEditor } from './editor.js';
 import { openStage, stageOpen, keySheet, lookControls } from './stage.js';
 
 const root = document.getElementById('app');
@@ -175,11 +176,23 @@ function editSong(s) {
     return [h('label', null, 'Title', f.title), h('label', null, 'Writer or artist', f.artist), h('label', null, 'Key the chart is written in', f.key), h('label', null, 'Tempo (bpm)', f.tempo), h('label', null, 'Time signature', f.time),
       h('div', { class: 'btns' },
         btn('Delete song', () => confirmSheet(`Delete ${s.title}?`, 'This removes the chart, its PDF, and its notes from this iPad, and takes it out of your set lists.', 'Delete song', async () => { close(); await store.deleteSong(s.id).catch(fail("The song couldn't be deleted.")); render(); }), { class: 'danger left' }),
-        btn('Edit chart', () => { close(); editChart(s, render); }), btn('Cancel', close),
+        btn('Edit arrangement', () => { close(); editChart(s, render); }), btn('Cancel', close),
         btn('Save', async () => { s.title = f.title.value.trim() || 'Untitled'; s.artist = f.artist.value.trim(); if (!sameKey(f.key.value, s.key)) { s.key = f.key.value; s.keyFound = true; } s.tempo = f.tempo.value.trim(); s.time = f.time.value.trim(); await saveSong(s).catch(fail("Those details couldn't be saved.")); close(); render(); }, { class: 'go' }))];
   });
 }
-function editChart(s, done) {
+async function saveLines(s, lines) {
+  const next = { ...s, lines: store.cleanSong({ lines }).lines };
+  await saveSong(next); Object.assign(s, next); state.songs.set(s.id, s);
+}
+function editChart(s, done, key) {
+  openEditor(s, {
+    key: key || s.playKey || s.key,
+    onSave: async lines => { await saveLines(s, lines); done?.(); },
+    onWords: () => editWords(s, done),
+    fromPdf: async () => { const f = await db.get('files', s.id), fresh = { lines: (await parsePdf(f.data)).lines, topNote: '' }; store.carryNotes({ ...s, topNote: '' }, fresh); return fresh.lines; },
+  });
+}
+function editWords(s, done) {
   sheet(`Edit ${s.title}`, close => {
     const start = toText(s.lines), t = h('textarea', { value: start, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'Chart text' });
     return [h('p', null, `Put each chord in brackets right before its syllable, like A[G]mazing [C]grace. Write chords in ${s.key ? pretty(s.key) : 'the original key'}. A line such as Verse 1 or Chorus becomes a heading.`), t,

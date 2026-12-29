@@ -31,7 +31,9 @@ export function sheet(title, build, { big } = {}) {
   add(box, [build(close)].flat(9));
   scrim.append(box);
   let downOn;
-  scrim.addEventListener('pointerdown', e => { downOn = e.target; });
+  scrim.addEventListener('pointerdown', e => { downOn = e.target; }, true);
+  // The tap that opened this sheet can end in a click on whatever is now under the finger. Only count taps that began here.
+  scrim.addEventListener('click', e => { if (!downOn && e.detail > 0) { e.stopPropagation(); e.preventDefault(); } }, true);
   scrim.addEventListener('click', e => { if (!big && e.target === scrim && downOn === scrim) close(); });
   addEventListener('keydown', esc);
   layer.append(scrim);

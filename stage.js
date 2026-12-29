@@ -263,7 +263,7 @@ export function lookControls(changed) {
 }
 function more() {
   sheet('Stage look', close => [lookControls(stay), h('div', { class: 'btns' },
-    btn('Edit chart', () => { close(); S.edit(song(), () => { if (!S) return; if (song()) stay(); else closeStage(); }); }, { class: 'left' }), btn('Done', close, { class: 'go' }))]);
+    btn('Edit arrangement', () => { close(); S.edit(song(), () => { if (S) stay(); }, curKey()); }, { class: 'left' }), btn('Done', close, { class: 'go' }))]);
 }
 
 function holdToUnlock() {

@@ -1,10 +1,11 @@
 self.APP = {
- "version": "5bc55c33e0",
+ "version": "dfe5e0985b",
  "assets": [
   "./",
   "assets.js",
   "app.js",
   "db.js",
+  "editor.js",
   "fonts/inter-latin-wght-italic.woff2",
   "fonts/inter-latin-wght-normal.woff2",
   "icons/icon-180.png",
