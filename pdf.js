@@ -54,7 +54,7 @@ export async function readPictures(data, step = () => {}) {
 }
 // Text if the PDF has it. If not, or if no chords turn up in the text, reads the pages as pictures.
 // Goes up when the picture reader gets better, so the app can offer to read older charts again.
-export const READER = 2;
+export const READER = 3;
 export async function readChart(data, step) {
   const plain = await parsePdf(data);
   if (plain.hasText && plain.chordCount) return plain;

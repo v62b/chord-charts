@@ -4,11 +4,15 @@ import { parseChord, parseKey, guessKey, numberBar } from './music.js';
 // Slips the reader makes on chords: "/" as I, "#" as 4 or H, "b" as 6 or h, and so on. Cost says how big a stretch each is.
 const SWAPS = [
   [/^([A-G])[a-g](?=$|\/|[Il1|](?=[A-G]))/, (m, a) => m[1] === a.toLowerCase() ? a : m, 0.2],
-  [/^[£€]/, m => m === '£' ? 'E' : 'C', 1], [/^8/, 'B', 1], [/^6/, 'G', 1], [/^[0OQ]/, 'D', 2], [/^[oO0]$/, 'C', 1.5], [/^c/, 'C', 1], [/^f/, 'F', 1], [/^e/, 'E', 1.5],
-  [/\/[Il1i|!]+(?=[A-Gc])/, '/', 0.5], [/(?<=.)[Il1i|!\\]\/?(?=[A-Gc][#b]?$)/, '/', 0.5], [/(?<=\/)[ce]$/, m => m.toUpperCase(), 1], [/(?<=[A-G][#b]?m?7?)[Il1i|]e$/, '/E', 1], [/(?<=^[A-G][#b]?)(?=[A-G][#b]?$)/, '/', 1.6], [/(?<=.)7(?=[A-G][#b]?$)/, '/', 1.5],
+  [/^[£€]/, m => m === '£' ? 'E' : 'C', 1], [/(?<=sus)[?]$/, '2', 0.6], [/^FF$/, 'F', 0.3], [/^([EFCDAB])G$/, '$16', 1.2], [/^8/, 'B', 1], [/^6/, 'G', 1], [/^[0OQ]/, 'D', 2], [/^[oO0]$/, 'C', 1.5], [/^c/, 'C', 0.4], [/^f/, 'F', 1], [/^e/, 'E', 1.5],
+  [/\/[Il1i|!]+(?=[A-Gc])/, '/', 0.5], [/(?<=.)[Il1i|!\\]\/?(?=[A-Gc][#bh46]?$)/, '/', 0.5], [/(?<=\/)[ce]$/, m => m.toUpperCase(), 1], [/(?<=[A-G][#b]?m?7?)[Il1i|]e$/, '/E', 1], [/(?<=^[A-G][#b]?)(?=[A-G][#b]?$)/, '/', 1.6], [/(?<=.)7(?=[A-G][#b]?$)/, '/', 1.5],
   [/(?<=^[A-G]|\/[A-G])(?:[H¥¢%]|tt|ft|ff|\+t|ti|4#|#4)/, '#', 1], [/(?<=^[FCGDA]|\/[FCGDA])4/, '#', 1.5],
-  [/(?<=^[BEADG]|\/[BEADG])(?:[hþ]|[6D°o]|[lI]o)(?!im)/, 'b', 1], [/(?:5us|su5|sys|sts|svs)/, 'sus', 0.5], [/(?:[éè®]6?|(\d)\1)$/, (m, d) => d || '6', 0.5], [/susd/, 'sus4', 0.5], [/(?<=[A-G][#b]?)(?:rn|nn|M(?!aj|\d))/, 'm', 0.5],
-  [/[.,;:'"`’‘_~-]+$/, '', 0.3], [/^[.,;:'"`’‘_~|-]+/, '', 0.3], [/(?<=[A-Gmb#])[?’”'"]$/, '7', 0.4], [/(?<=[A-Gmb#])[zZ]$/, '7', 1],
+  [/(?<=^[BEADG]|\/[BEADG])(?:[hþ]|[6D°o]|[lI]o)(?!im)/, 'b', 1], [/(?<=^[A-G][#b]?(?:m?\d{0,2}))(?:[sS5E]{1,2}[uUvVyt]{1,2}[sS5]{1,2})/, 'sus', 0.5], [/m[aA](?:[il!1|j]?['’]?|j['’])(?=[679?zZ]|1[13])/, 'maj', 0.4], [/mai$/, 'maj', 0.6], [/(?<=^[A-G][#b]?)g(?=ma)/, '', 0.6], [/ma(?:ij|ji|jj|ii|lj|jl)(?=[679?zZ]|1[13])/, 'maj', 0.4], [/(?<=add)[gsSq]$/, '9', 0.6], [/(?:[éè®]6?|(\d)\1)$/, (m, d) => d || '6', 0.5], [/susd/, 'sus4', 0.5], [/(?<=[A-G][#b]?)(?:rn|nn|M(?!aj|\d))/, 'm', 0.5],
+  [/(?<=[A-G])(?:H#|#H|##|&#|#°)/, '#', 0.4],
+  // Endings: maj, sus, add and their numbers.
+  [/(?<=^[A-G][#b]?)m?M(?:[aA]|3a?)(?=[ijlI!'’]*[\dTogqz?])/, 'ma', 0.4], [/(?<=add)\?{1,2}$/, '2', 1], [/(?<=ma)[ijlI!]{0,2}[ogqed]$/, 'j9', 0.6], [/(?<=ma)[ijlI!]{0,2}[TzZ?]$/, 'j7', 0.4], [/(?<=m)7?T$/, '7', 0.5], [/(?<=m)[?’”'"](?=\/)/, '7', 0.4], [/(?<=[Ss]us)[aA]$/, '4', 0.5], [/(?<=[Ss]us|add)[zZ]$/, '2', 0.5], [/(?<=add)[odeygsqSOa]$/, '9', 0.6], [/(?<=\d)a$/, '', 0.6], [/(?<=^[A-G][#b]?)Di?(?=m(?:in|n)?aj)/, '', 1], [/(?<=^[A-G][#b]?)i(?=maj)/, '', 0.6], [/(?<=m)[vVyY]$/, '7', 0.8],
+  [/(?<=^[A-G][#b]?\d?)(?:[sS5EeiF]{0,2}(?:LI|L1|lI|l1|Ll|LJ|[uU])[sS5]{1,2})(?=\d|[az]$|$)/, 'sus', 0.6], [/(?<=[A-G][#b]?)[®@]dd/, 'add', 0.5], [/(?<=^[A-G][#b]?)[lI|1[{(]a[d@]d(\d)\)?$/, (m, d) => `(add${d})`, 0.6], [/(?<=\(add)\?(?=\d)/, '', 0.3],
+  [/[.,;:'"`’‘_~-]+$/, '', 0.3], [/^[.,;:'"`’‘_~|-]+/, '', 0.3], [/(?<=[A-Gmb#j])[?’”'"]$/, '7', 0.4], [/(?<=[A-Gmb#j])[zZ]$/, '7', 1], [/(?<=[a-z#]\d)[?’”'"]$/, '', 0.3], [/^GG?s(?=us)/, 'Gs', 0.3],
 ];
 export function readings(t) {
   const best = new Map([[t, 0]]), todo = [t];
@@ -40,7 +44,7 @@ export function strangeness(sym, keyName) {
 
 // "CC/E" is two chords printed close together. Returns the pieces, or null.
 export function apart(t) {
-  if (readings(t).some(r => r[1] <= 1)) return null;
+  if (t.length < 3 || readings(t).some(r => r[1] <= 1)) return null;
   const cuts = [...t.matchAll(/(?<=.)(?<!\/)[A-G]/g)].map(m => m.index);
   for (const i of cuts) { const a = t.slice(0, i), b = t.slice(i); if (readings(a)[0]?.[1] <= 0.5 && readings(b)[0]?.[1] <= 0.5) return [a, b]; }
   return null;
@@ -59,33 +63,39 @@ export function settle(tries, key) {
   if (!seen.size) return null;
   const rank = e => e.cost + strangeness(e.s, key) * 1.1 - e.votes * 1.2;
   const [top, next] = [...seen.values()].sort((x, y) => rank(x) - rank(y));
-  const sure = top.by.size === tries.length && tries.length > 1 && top.cost <= 0.5 && Math.max(...tries.map(t => t.conf)) > 55 && (!next || rank(next) - rank(top) > 0.5);
-  return { sym: top.s, unsure: !sure || strangeness(top.s, key) >= 1, cost: top.cost };
+  // How many looks came out as this chord with next to no repair. Letters that read the same every time are right, however odd the chord.
+  const firsts = tries.map(t => readings(t.t)[0]), firm = firsts.filter(r => r && r[0] === top.s && r[1] <= 1).length / tries.length, good = Math.max(...tries.map(t => t.conf)) > (firm === 1 && tries.length > 3 ? 20 : 55);
+  const sure = good && tries.length > 1 && (firm === 1 || (firm >= 0.75 && strangeness(top.s, key) < 1));
+  return { sym: top.s, unsure: !sure, firm, cost: top.cost };
 }
 
 // Chords worth comparing a hard-to-read mark against.
 export function commonChords(keyName) {
   const bar = numberBar(keyName).map(b => b.chord.replace('°', '')), roots = [...new Set(bar.map(c => c.replace('m', '')))], out = new Set(bar);
-  for (const r of roots) for (const q of ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus', '2', 'sus2']) out.add(r + q);
+  for (const r of roots) for (const q of ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus', '2', 'sus2', 'add9', 'maj9', '6', '9', 'm9', 'm11', '7sus4', '(add2)', 'add2', 'add4', '5', 'm6']) out.add(r + q);
   for (const c of bar) for (const b of roots) if (c.replace('m', '') !== b) out.add(`${c}/${b}`);
   return out;
 }
 
 const BAR = /^[|\[\]lI!:]{1,2}$/, EXTRA = /^(?:\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?N\.?C\.?\)?|[-–—.|/]+)$/i;
 // Is this row of words chords, allowing for misread letters? Lyrics such as "A" or "Am I" must not count.
-export const mightBeChords = words => !words.some(w => /[a-z]{4}/.test(w.t.replace(/s[uvy]s|maj|min|dim|add/g, '')));
+export function mightBeChords(words) {
+  const wordy = w => /[a-z]{4}/.test(w.t.replace(/s[a-z]s|maj|min|dim|add/g, '')) && !/^[A-G][#b]?m?(?:g?m[aA]|M[aA]|[sS5E][uUsSlL]|[uU][sS]|a[d@]|di)\S{0,6}$/.test(w.t);
+  const bad = words.filter(wordy).length;
+  return !bad || words.filter(w => /^[A-G]/.test(w.t) && readings(w.t)[0]?.[1] <= 0.8).length * 2 >= words.length;
+}
 export function looksLikeChords(words) {
   let chords = 0, exact = 0, other = 0;
   for (const w of words) {
     if (BAR.test(w.t) || EXTRA.test(w.t)) continue;
     const r = readings(w.t.replace(/^\||\|$/g, ''));
-    if (r.length && r[0][1] <= 2) { chords++; if (r[0][1] <= 0.5) exact++; } else if (w.t.split('|').length > 1 && w.t.split('|').every(x => !x || readings(x).length)) { chords++; exact++; } else other += w.conf < 40 && w.t.length < 3 ? 0.3 : 1;
+    if (r.length && r[0][1] <= 2) { chords++; if (r[0][1] <= 0.8) exact++; } else if (w.t.split('|').length > 1 && w.t.split('|').every(x => !x || readings(x).length)) { chords++; exact++; } else other += w.conf < 40 && w.t.length < 3 ? 0.3 : 1;
   }
   return chords > 0 && exact >= chords * 0.4 && other <= (exact > 1 ? Math.max(1, chords * 0.34) : 0);
 }
 
 export function keyFrom(texts, chords) {
-  for (const t of texts) { const m = /\bkey(?:\s+of)?\s*[-–:=]*\s*\[?([A-G][#b♭♯]?m?)\b/i.exec(t); if (m && parseKey(m[1])) return parseKey(m[1]).name; }
+  for (const t of texts) { const m = /\bkey(?:\s+of)?\s*[-–:=]*\s*\[?([A-G][#b♭♯]?m?)(?=\b|[Il|]\s)/i.exec(t); if (m && parseKey(m[1])) return parseKey(m[1]).name; }
   return guessKey(chords);
 }
 

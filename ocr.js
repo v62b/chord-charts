@@ -1,5 +1,5 @@
 // Reads a picture of a chart. Everything runs on the device, using Tesseract compiled for the browser.
-import { loosen } from './rows.js';
+import { loosen, marksOf } from './rows.js';
 import { mightBeChords, looksLikeChords, settle, apart, commonChords, keyFrom, cleanLyric, readings } from './ocr-fix.js';
 
 const here = p => new URL(p, import.meta.url).href;
@@ -76,7 +76,8 @@ function cut(canvas, a) {
 
 // Cuts a row into separate chords by the white space between them, following the tilt of the page.
 function chop(ink, row, skew, em) {
-  const top = Math.min(...row.map(w => w.top - skew * w.x)) - em * 0.12, height = Math.max(...row.map(w => w.bottom - skew * w.x)) + em * 0.1 - top;
+  // A word's box can be drawn too tall and catch the next line, so the row's own baseline has the last say.
+  const foot = median(row.map(w => w.base - skew * (w.x + w.x1) / 2)), top = Math.max(foot - em * 1.15, Math.min(...row.map(w => w.top - skew * w.x)) - em * 0.12), height = Math.min(foot + em * 0.28, Math.max(...row.map(w => w.bottom - skew * w.x)) + em * 0.1) - top;
   const from = Math.max(0, Math.round(Math.min(...row.map(w => w.x)) - em)), to = Math.min(ink.width, Math.round(Math.max(...row.map(w => w.x1)) + em)), out = [];
   for (let x = from, cur = null; x < to; x++) {
     let n = 0, hi = 1e9, lo = -1;
@@ -122,9 +123,47 @@ function crop(canvas, b, edge, k = 1) {
   g.drawImage(canvas, b.x - 3, b.top - 3, w, hgt, edge, edge, w * k, hgt * k);
   return c;
 }
+// Many charts print the 7 or maj7 of a chord small and raised, too small to read well. Redraws such a chord with everything full size on one line.
+function flatten(canvas, ink, b) {
+  const w = b.x1 - b.x, hgt = b.bottom - b.top, lum = new Uint8Array(w * hgt).fill(255);
+  for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) if (ink.at(b.x + x, b.top + y)) lum[y * w + x] = 0;
+  const all = marksOf({ width: w, height: hgt, lum, cut: 128 }).marks.filter(m => m.n > 6).sort((p, q) => p.x - q.x), first = all.find(m => m.bottom - m.top > hgt * 0.45);
+  if (!first) return null;
+  const cap = first.bottom - first.top, foot = first.bottom, parts = []; let any = false;
+  // Letters, left to right, with dots joined to whatever they sit over.
+  for (const m of all) { const p = parts.at(-1); if (p && m.x < p.x1 - (m.x1 - m.x) * 0.5) { p.x1 = Math.max(p.x1, m.x1); p.top = Math.min(p.top, m.top); p.bottom = Math.max(p.bottom, m.bottom); } else parts.push({ x: m.x, x1: m.x1, top: m.top, bottom: m.bottom }); }
+  const groups = [];
+  for (const p of parts) {
+    const h = p.bottom - p.top, up = p.x > first.x1 - cap * 0.2 && h > cap * 0.28 && h < cap * 0.85 && (p.bottom < foot - cap * 0.17 || (groups.at(-1)?.up && p.bottom < foot - cap * 0.05 && p.top < foot - cap * 0.5 && h < cap * 0.75));
+    if (groups.at(-1)?.up === up) groups.at(-1).parts.push(p); else groups.push({ up, parts: [p] });
+  }
+  for (const g of groups) {
+    g.x = g.parts[0].x; g.x1 = Math.max(...g.parts.map(p => p.x1)); g.k = 1; g.foot = foot;
+    if (!g.up) continue;
+    g.foot = median(g.parts.map(p => p.bottom));
+    const hs = g.parts.map(p => g.foot - p.top), tall = Math.max(...hs), low = g.parts.length > 2 && Math.min(...hs) > tall * 0.8;   // "sus" has no tall letters
+    if (g.parts.length === 1 && tall < cap * 0.42) { g.up = false; g.foot = foot; continue; }   // a degree sign or a dash
+    g.k = (low ? 0.73 : 1) * cap / tall; any = true;
+  }
+  if (!any) return null;
+  const c = document.createElement('canvas'), g2 = c.getContext('2d', { willReadFrequently: true }), pad = 6, gap = Math.max(2, Math.round(cap * 0.07));
+  c.width = Math.round(groups.reduce((n, g) => n + (g.x1 - g.x) * g.k + gap * 2, 0)) + pad * 2 + 8; c.height = Math.round(cap * 2) + pad * 2;
+  g2.fillStyle = '#fff'; g2.fillRect(0, 0, c.width, c.height);
+  let x = pad; const line = Math.round(cap * 1.4) + pad;
+  for (const [i, g] of groups.entries()) {
+    if (i) x += g.up || groups[i - 1].up ? gap : g.x - groups[i - 1].x1;
+    g2.save(); g2.beginPath(); g2.rect(x - 1, 0, (g.x1 - g.x) * g.k + 2, c.height); g2.clip();
+    g2.drawImage(canvas, b.x + g.x - 1, b.top - 1, g.x1 - g.x + 2, hgt + 2, x - g.k, line - (g.foot + 1) * g.k, (g.x1 - g.x + 2) * g.k, (hgt + 2) * g.k); g2.restore();
+    x += (g.x1 - g.x) * g.k;
+  }
+  const flat = inkOf(c); let x0 = 1e9, x1 = 0, y0 = 1e9, y1 = 0;
+  flat.cut = ink.cut; flat.at = (i, j) => i >= 0 && j >= 0 && i < flat.width && j < flat.height && flat.lum[j * flat.width + i] < ink.cut;
+  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) if (flat.at(i, j)) { x0 = Math.min(x0, i); x1 = Math.max(x1, i + 1); y0 = Math.min(y0, j); y1 = Math.max(y1, j + 1); }
+  return x1 > x0 ? { canvas: c, ink: flat, x: x0, x1, top: y0, bottom: y1 } : null;
+}
 async function readSpot(canvas, b) {
   const tries = [], go = async (mode, edge, k) => {
-    const ws = (await look(crop(canvas, b, edge, k), mode)).flatMap(l => l.words);
+    const ws = (await look(b.flat ? crop(b.flat.canvas, b.flat, edge, k) : crop(canvas, b, edge, k), mode)).flatMap(l => l.words);
     tries.push({ t: ws.map(w => w.t).join(''), conf: ws.length ? Math.min(...ws.map(w => w.conf)) : 0 });
   };
   await go(7, 24); await go(10, 12);
@@ -147,17 +186,16 @@ function print(ink, b) {
 }
 // Drawing a chord and comparing it with the page is the best check there is. Different builds of the same letters are close enough.
 const FACES = ['Arial, Helvetica, "Liberation Sans"', 'Inter', 'Verdana, "DejaVu Sans"', '"Times New Roman", "Liberation Serif"', '"Courier New", "Liberation Mono"', 'Calibri, Carlito, "Gill Sans"', '"Trebuchet MS", "Avenir Next"', 'Georgia'];
-const STYLES = FACES.flatMap(f => [700, 400].flatMap(w => [false, true].map(raised => ({ f, w, raised, made: new Map() }))));
+const STYLES = FACES.flatMap(f => [700, 400].map(w => ({ f, w, made: new Map() })));
 const pad2 = 20;
 let easel;
 function drawn(sym, style) {
   let p = style.made.get(sym);
   if (p) return p;
   easel ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  const px = 64, font = n => `${style.w} ${n}px ${style.f}`, m = style.raised && !sym.includes('/') && /^([A-G][#b]?m?(?!aj))(.+)$/.exec(sym), parts = m ? [[m[1], px, 0], [m[2], px * 0.66, -px * 0.33]] : [[sym, px, 0]];
+  const px = 64, font = n => `${style.w} ${n}px ${style.f}`;
   easel.canvas.width = 460; easel.canvas.height = 130;
-  easel.fillStyle = '#fff'; easel.fillRect(0, 0, 460, 130); easel.fillStyle = '#000'; let x = pad2;
-  for (const [t, n, dy] of parts) { easel.font = font(n); easel.fillText(t, x, 90 + dy); x += easel.measureText(t).width; }
+  easel.fillStyle = '#fff'; easel.fillRect(0, 0, 460, 130); easel.fillStyle = '#000'; easel.font = font(px); easel.fillText(sym, pad2, 90);
   const { data } = easel.getImageData(0, 0, 460, 130), ink = { at: (i, j) => i >= 0 && j >= 0 && i < 460 && j < 130 && data[(j * 460 + i) * 4] < 150 };
   let x0 = 460, x1 = 0, y0 = 130, y1 = 0;
   for (let j = 0; j < 130; j++) for (let i = 0; i < 460; i++) if (ink.at(i, j)) { if (i < x0) x0 = i; if (i >= x1) x1 = i + 1; if (j < y0) y0 = j; if (j >= y1) y1 = j + 1; }
@@ -166,7 +204,7 @@ function drawn(sym, style) {
   return p;
 }
 function unlike(b, p) {
-  const ra = (b.x1 - b.x) / (b.bottom - b.top), rb = (p.x1 - p.x) / (p.bottom - p.top), stretch = Math.abs(Math.log(ra / rb));
+  const box = b.flat || b, ra = (box.x1 - box.x) / (box.bottom - box.top), rb = (p.x1 - p.x) / (p.bottom - p.top), stretch = Math.abs(Math.log(ra / rb));
   if (stretch > 0.3) return 1;
   let d = 0, n = 0; for (let i = 0; i < b.print.length; i++) { d += Math.abs(b.print[i] - p.print[i]); n += b.print[i] + p.print[i]; }
   return d / (n || 1) + stretch * 0.8;
@@ -221,10 +259,10 @@ export async function readPicture(picture) {
     const spots = chop(ink, l.words, skew, body);
     if (!spots.length) return false;
     for (const b of spots) {
-      b.tries = await readSpot(canvas, b);
+      b.flat = flatten(canvas, ink, b); b.tries = await readSpot(canvas, b);
       // The page pass gets a vote too, when it saw exactly this one mark as one word.
       const over = l.words.filter(w => Math.min(w.x1, b.x1) - Math.max(w.x, b.x) > 3);
-      if (over.length === 1 && spots.filter(o => Math.min(over[0].x1, o.x1) - Math.max(over[0].x, o.x) > 3).length === 1) b.tries.push({ t: over[0].t, conf: over[0].conf });
+      if (!b.flat && over.length === 1 && spots.filter(o => Math.min(over[0].x1, o.x1) - Math.max(over[0].x, o.x) > 3).length === 1) b.tries.push({ t: over[0].t, conf: over[0].conf });
       const clean = b.tries.filter(t => readings(t.t)[0]?.[1] <= 0.5 || /^[|x\d()]+$/.test(t.t)), best = (clean.length ? clean : b.tries).reduce((p, q) => q.conf > p.conf ? q : p); b.t = best.t; b.conf = best.conf;
     }
     l.maybe = spots;
@@ -249,13 +287,13 @@ export async function readPicture(picture) {
     if (await judge(l)) { l.words[0].x = r.x; lines.push(l); kept.push(l); }
   }
   const extra = [];
-  for (const b of overlooked(ink, lines.flatMap(l => l.words), body)) {
+  for (const b of overlooked(ink, [...lines.flatMap(l => l.words), ...rows.flatMap(l => l.spots)], body)) {
     b.tries = await readSpot(canvas, b);
     if (looksLikeChords([{ t: b.tries[0].t, conf: b.tries[0].conf }]) && /[A-G]/.test(b.tries[0].t)) extra.push(b);
   }
   const key = keyFrom(lines.map(l => l.words.map(w => w.t).join(' ')), rows.flatMap(l => l.spots.flatMap(w => readings(w.t)[0]?.[0] || [])));
   const real = b => !isBar(b, body) && !isMark(b), pool = commonChords(key);
-  for (const l of kept) for (const b of l.maybe || []) b.print = print(ink, b);
+  for (const l of kept) for (const b of l.maybe || []) b.print = print(b.flat?.ink || ink, b.flat || b);
   const style = typeface(rows.flatMap(l => l.spots).filter(real));
   if (style) for (const l of kept) if (l.maybe) {
     for (const b of l.maybe) if (real(b)) b.like = lookalike(b, style, pool);
@@ -266,14 +304,17 @@ export async function readPicture(picture) {
   for (const l of rows) l.spots = l.spots.flatMap(b => {
     b.got = settle(b.tries, key);
     const k = b.like;
-    if (k && k.d < 0.3 && k.gap > 0.015 && (b.got?.unsure !== false || k.gap > 0.08)) b.got = { sym: k.sym, cost: 0, unsure: !(k.d < 0.24 && ((k.read && k.gap > 0.03) || k.gap > 0.07)) };
-    else if (k && b.got && k.sym === b.got.sym && k.d < 0.24) b.got.unsure = false;
+    if (k && b.got && k.sym === b.got.sym && (k.d < 0.24 || (b.got.firm >= 0.5 && k.gap > 0.005))) b.got.unsure = false;
+    else if (k && !(b.got?.firm >= 0.25 && k.sym[0] !== b.got.sym[0] && !(k.d < 0.2 && k.gap > 0.08)) && k.d < 0.3 && k.gap > 0.015 && ((k.gap > 0.08 && k.d < 0.2 && (k.read || b.tries.length < 3) && !(b.got?.firm === 1)) || (b.got?.unsure !== false && !(b.got?.firm >= 0.6)))) b.got = { sym: k.sym, cost: 0, firm: 0.6, unsure: !(k.d < 0.24 && ((k.read && k.gap > 0.03) || k.gap > 0.07)) };
     if (b.got && b.got.cost <= 1) return [b];
     const two = b.tries.map(t => apart(t.t)).find(Boolean);
     if (!two) return [b];
     const at = b.x + (b.x1 - b.x) * two[0].length / (two[0].length + two[1].length);
-    return [{ ...b, x1: at, t: two[0], got: { sym: readings(two[0])[0][0], unsure: true } }, { ...b, x: at, t: two[1], got: { sym: readings(two[1])[0][0], unsure: true } }];
+    return [{ ...b, x1: at - body * 0.4, t: two[0], got: { sym: readings(two[0])[0][0], unsure: true } }, { ...b, x: at, t: two[1], got: { sym: readings(two[1])[0][0], unsure: true } }];
   });
+  // A chord that was clear somewhere on the page, and is most likely here too, needs no second opinion.
+  const clear = new Set(rows.flatMap(l => l.spots).filter(b => b.got && !b.got.unsure).map(b => b.got.sym));
+  for (const l of rows) for (const b of l.spots) if (b.got?.unsure && b.got.firm >= 0.5 && clear.has(b.got.sym)) b.got.unsure = false;
   for (const l of kept) {
     const size = sizeOf(l.words) || body;
     if (!l.spots) { l.words.forEach((w, i) => put(w, cleanLyric(w.t, i, l.words), size, { area: l.area })); continue; }

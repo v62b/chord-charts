@@ -45,11 +45,13 @@ function rowsIn(marks, lean, h) {
     const feet = left.map(m => m.b).sort((a, b) => a - b), reach = h * 0.16; let best = [0, 0];
     for (let i = 0, j = 0; i < feet.length; i++) { while (feet[i] - feet[j] > reach) j++; if (i - j + 1 > best[0]) best = [i - j + 1, middle(feet.slice(j, i + 1))]; }
     const base = best[1], own = left.filter(m => Math.abs(m.b - base) <= reach), tall = own.map(m => m.b - m.t).sort((a, b) => a - b), plain = tall.filter(t => t < h * 1.65), cap = (plain.length ? plain : tall).at(-1);
-    rows.push({ base, cap, marks: [] });
+    rows.push({ base, cap, usual: middle(tall), marks: [] });
     // Tails, raised numbers and slashes belong to this row, so they don't start one of their own.
-    left = left.filter(m => { const o = Math.min(m.b, base) - Math.max(m.t, base - cap * 1.1); return !own.includes(m) && o < (m.b - m.t) * 0.5; });
+    left = left.filter(m => { const o = Math.min(m.b, base) - Math.max(m.t, base - cap * 1.1); return !own.includes(m) && (o < (m.b - m.t) * 0.5 || (m.b - m.t > cap * 1.2 && m.b > base + cap * 0.38)); });
   }
   rows.sort((a, b) => a.base - b.base);
+  // Small raised letters, as in a chord's sus4, can outnumber the chords and look like a row of their own. They're part of the row they sit in.
+  for (let i = rows.length - 2; i >= 0; i--) if (rows[i + 1].base - rows[i].base < rows[i + 1].cap * 0.75 && rows[i].usual < rows[i + 1].cap * 0.85) rows.splice(i, 1);
   for (const m of marks) {
     let to = null, score = -1e9;
     for (const r of rows) {

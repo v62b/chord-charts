@@ -13,7 +13,7 @@ const SECTION_NAMES = 'verse|chorus|pre-?\\s?chorus|post-?\\s?chorus|bridge|intr
 const SECTION = new RegExp(`^[\\[(]?(?:(?:last|final|half|repeat)\\s+)?(?:${SECTION_NAMES})(?:\\s*\\d+\\s*[a-d]?|\\s+[a-d])?(?:\\s*[-–/&,]\\s*\\d+)*(?:\\s*[-–:]?\\s*(?:\\([^)]*\\)|x\\s?\\d+|\\d+\\s?x))?[\\])]?\\s*:?$`, 'i');
 // Short labels such as "V1" need a digit, or "C" the chord would read as a section.
 const SHORT = /^[\[(]?(?:v|c|b|pc)[\])]?:?$/i;
-const isSection = s => SECTION.test(s) && !SHORT.test(s) && !parseChord(s);
+const isSection = s => SECTION.test(s) && !SHORT.test(s) && !s.trim().split(/\s+/).every(w => parseChord(w));   // "C C" is two chords, not chorus C
 
 const MARK = /^(?:[|:.\/%\-–—~*,()\[\]\\•·]+|\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?N\.?\s?C\.?\)?|\(.*\)|\(?(?:hold|repeat|times?|rit\.?|\d+)\)?)$/i;
 const CREDIT = /^(?:ccli\b|©|\(c\)\s|copyright\b|for use solely|note: reproduction|all rights reserved|www\.ccli|used by permission|public domain\b|.*songselect.*terms|.*\bccli license\b)/i;
