@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { state, saveSong, saveSet, saveSettings, uid, noteCount, unsureCount } from './store.js';
 import * as db from './db.js';
 import { readChart, stopReader, openPdf, READER } from './pdf.js';
+import { driveId, driveKeyIn, listDrive, getDrive, DriveError } from './drive.js';
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
 import { openEditor } from './editor.js';
@@ -12,7 +13,7 @@ const root = document.getElementById('app');
 const APP = self.APP;
 const isHome = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isApple = /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-let tab = 'sets', openSet = null, editing = false, query = '', imports = [], importing = '', newVersion = null, persisted = false, backup = null;
+let tab = 'sets', openSet = null, editing = false, query = '', imports = [], importing = '', newVersion = null, persisted = false, backup = null, driveNote = '';
 
 const songs = () => [...state.songs.values()].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
 const fail = what => e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : what); };
@@ -219,6 +220,7 @@ function importScreen() {
   return [
     h('div', { class: 'top' }, h('div', null, h('h1', null, 'Import')), file, btn('Choose PDFs', () => file.click(), { class: 'go', disabled: !!importing })),
     h('p', { class: 'status' }, importing || 'Pick one or more chart PDFs from Files. They stay on this iPad and are never uploaded. Pictures and scans are read and rebuilt as charts, right here.'),
+    importing && stopper ? h('div', { class: 'btns', style: 'justify-content:flex-start' }, btn('Stop', () => stopper?.abort())) : null,
     imports.length ? h('div', { class: 'list' }, imports.map(r => {
       const s = state.songs.get(r.id);
       if (!s) return r.error ? h('div', { class: 'row' }, h('div', { class: 'main' }, h('b', null, r.name), h('span', { class: 'sub', style: 'color:var(--bad)' }, r.error))) : null;
@@ -229,6 +231,7 @@ function importScreen() {
       return h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub', style: s.keyFound && r.chords && !check ? null : 'color:var(--note)' }, note, old ? ' You already have a song with this title.' : '')),
         old ? btn('Replace old one', () => replaceSong(old, s, r)) : null, s.scanned && s.lines.length ? btn(check ? 'Check chords' : 'Compare', () => editChart(s, render)) : null, btn('Edit', () => editSong(s), { class: 'quiet' }));
     })) : null,
+    driveBox(),
     state.songs.size ? null : h('div', { class: 'group', style: 'margin-top:24px' }, h('h2', null, 'Just trying it out?'), h('p', null, 'Load five public-domain hymns and a sample set list. You can delete them later.'), btn('Load sample hymns', loadSamples, { disabled: !!importing })),
   ];
 }
@@ -240,16 +243,77 @@ async function importOne(name, data, extra, step) {
   await store.addSong(song, data);
   return { id: song.id, name, chords: p.chordCount, dup: dup?.id };
 }
-async function importFiles(files) {
+const importFiles = files => importAll([...files].map(f => ({ name: f.name, get: () => f.arrayBuffer() })));
+let stopper = null;
+async function importAll(files) {
   if (!files.length || importing) return;
-  imports = [];
+  imports = []; stopper = new AbortController(); const { signal } = stopper;
   for (const [i, f] of files.entries()) {
-    importing = `Reading ${i + 1} of ${files.length}: ${f.name}`; if (tab === 'import') render();
-    const step = (n, of) => { importing = `Reading ${i + 1} of ${files.length}: ${f.name}. It's a picture, so this takes a little longer${of > 1 ? ` (page ${n} of ${of})` : ''}…`; if (tab === 'import') render(); };
-    try { imports.push(await importOne(f.name, await f.arrayBuffer(), null, step)); }
-    catch (e) { console.error(e); imports.push({ name: f.name, error: e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : "This file couldn't be read as a PDF." }); }
+    if (signal.aborted) break;
+    const say = (more = '') => { importing = `Reading ${i + 1} of ${files.length}: ${f.name}${more}`; if (tab === 'import') render(); };
+    say();
+    const step = (n, of) => say(`. It's a picture, so this takes a little longer${of > 1 ? ` (page ${n} of ${of})` : ''}…`);
+    try { imports.push(await importOne(f.name, await f.get(signal), f.extra, step)); }
+    catch (e) {
+      if (e?.name === 'AbortError') break;
+      console.error(e); imports.push({ name: f.name, error: e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : e instanceof DriveError ? e.message : "This file couldn't be read as a PDF." });
+    }
   }
-  importing = ''; stopReader(); keepStorage(); render();
+  if (signal.aborted) toast(`Stopped. ${plural(imports.filter(r => r.id).length, 'chart')} added.`);
+  importing = ''; stopper = null; stopReader(); keepStorage(); render();
+}
+
+/* Google Drive */
+async function importDrive(text) {
+  const st = state.settings, at = driveId(text);
+  if (importing) return;
+  if (!at) return toast('Paste a link that starts with drive.google.com.');
+  st.driveLink = text.trim(); saveSettings().catch(console.error);
+  if (!st.driveKey) return driveKeySheet('', () => importDrive(text));
+  importing = 'Looking in Google Drive…'; stopper = new AbortController(); imports = []; driveNote = ''; render();
+  let found, problem;
+  try { found = await listDrive(at, st.driveKey, stopper.signal); } catch (e) { problem = e; }
+  importing = ''; stopper = null;
+  if (problem) {
+    render();
+    if (problem.name === 'AbortError') return;
+    console.error(problem);
+    if (problem.badKey) return driveKeySheet(problem.message, () => importDrive(text));
+    driveNote = problem instanceof DriveError ? problem.message : "Google Drive couldn't be read. Try again in a minute."; return render();
+  }
+  const have = new Set(songs().map(s => s.source).filter(Boolean)), fresh = found.pdfs.filter(f => !have.has(f.source)), kept = found.pdfs.length - fresh.length;
+  driveNote = [!found.pdfs.length ? `No PDFs in "${found.name}".` : `Found ${plural(found.pdfs.length, 'PDF')} in "${found.name}".`, kept ? `${kept === found.pdfs.length ? 'All of them are' : `${kept} ${kept === 1 ? 'is' : 'are'}`} already in your library.` : '', found.others ? `Skipped ${plural(found.others, 'file')} that ${found.others === 1 ? "isn't a PDF" : "aren't PDFs"}.` : ''].filter(Boolean).join(' ');
+  if (!fresh.length) return render();
+  return importAll(fresh.map(f => ({ name: f.name, extra: { source: f.source }, get: signal => getDrive(f, st.driveKey, signal) })));
+}
+function driveKeySheet(problem, then) {
+  const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+  sheet('Google Drive key', close => {
+    const input = h('input', { type: 'text', placeholder: 'AIza…', 'aria-label': 'Google key', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off' });
+    return [
+      problem ? h('p', { class: 'bad' }, problem) : null,
+      h('p', null, 'Google only lets an app look in a shared folder if it has a key. The key is free, you do this once, and it stays on this iPad.'),
+      h('ol', null,
+        h('li', null, 'Open ', link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'the Google Drive API page'), ', sign in, create a project if it asks, and tap Enable.'),
+        h('li', null, 'Open ', link('https://console.cloud.google.com/apis/credentials', 'Credentials'), ', then tap Create credentials and API key.'),
+        h('li', null, `Limit the key: under Websites, add ${location.origin}/*, and under API restrictions pick Google Drive API.`),
+        h('li', null, 'Copy the key and paste it here.')),
+      input,
+      h('div', { class: 'btns' }, btn('Cancel', close), btn('Save key', async () => {
+        const k = driveKeyIn(input.value);
+        if (!k) return toast("That doesn't look like a Google key. It's one long string of letters and numbers, usually starting with AIza.");
+        state.settings.driveKey = k;
+        try { await saveSettings(); } catch (e) { return fail("The key couldn't be saved.")(e); }
+        close(); then ? then() : render();
+      }, { class: 'go' }))];
+  });
+}
+function driveBox() {
+  const st = state.settings, input = h('input', { type: 'url', value: st.driveLink, placeholder: 'https://drive.google.com/drive/folders/…', 'aria-label': 'Google Drive link', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', onkeydown: e => { if (e.key === 'Enter') importDrive(input.value); } });
+  return h('div', { class: 'group', style: 'margin-top:24px' }, h('h2', null, 'From Google Drive'),
+    h('p', null, 'Paste the link to a folder or PDF that\'s shared with "Anyone with the link". Every PDF inside is added, folders within folders too. Use the same link again later to get only what\'s new.'),
+    input, h('div', { class: 'btns' }, btn('Get the PDFs', () => importDrive(input.value), { class: 'go', disabled: !!importing }), st.driveKey ? btn('Change key', () => driveKeySheet('', null), { class: 'quiet' }) : null),
+    driveNote ? h('p', { class: 'drive-note' }, driveNote) : null);
 }
 // Songs imported before the app could read pictures, or where reading failed.
 const pictures = () => songs().filter(s => s.original && !s.lines.length);

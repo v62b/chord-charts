@@ -54,6 +54,8 @@ label > * { margin-top: 6px; color: var(--text); }
 .group h2 { font-size: 21px; margin-bottom: 6px; }
 .group p { color: var(--dim); margin-bottom: 14px; max-width: 62ch; }
 .group p.ok { color: var(--ok); } .group p.bad { color: var(--bad); }
+.group input + .btns { margin-top: 14px; } .group .drive-note { margin: 14px 0 0; color: var(--text, #fff); }
+.sheet ol { margin: 0 0 16px; padding-left: 24px; line-height: 1.5; } .sheet li { margin-bottom: 8px; } .sheet a { color: var(--chord, #b9a8ff); }
 .btns { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .seg { display: inline-flex; background: var(--btn); border-radius: 13px; padding: 3px; }
 .seg button { background: none; min-height: 42px; border-radius: 10px; color: var(--dim); }

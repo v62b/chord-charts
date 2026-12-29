@@ -5,7 +5,7 @@ import { chordsIn } from './parse.js';
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
-  lastBackup: 0,
+  lastBackup: 0, driveLink: '', driveKey: '',
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -30,7 +30,7 @@ function cleanLine(l) {
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, added: Number(s.added) || Date.now(),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), added: Number(s.added) || Date.now(),
 });
 export const cleanSet = s => ({
   id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
@@ -83,7 +83,7 @@ const b64 = buf => new Promise((ok, no) => { const r = new FileReader(); r.onloa
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 
 export async function makeBackup() {
-  const parts = [`{"app":"chord-charts","version":1,"made":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(state.settings)},"sets":${JSON.stringify([...state.sets.values()])},"songs":${JSON.stringify([...state.songs.values()])},"files":{`];
+  const parts = [`{"app":"chord-charts","version":1,"made":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify({ ...state.settings, driveKey: '' })},"sets":${JSON.stringify([...state.sets.values()])},"songs":${JSON.stringify([...state.songs.values()])},"files":{`];
   let first = true;
   for (const id of await db.keys('files')) {
     if (!state.songs.has(id)) continue;
@@ -103,6 +103,6 @@ export async function readBackup(file) {
 // Adds to what's here. A song or set that exists in both takes the backup's version.
 export async function restore(b) {
   const files = b.songs.filter(s => typeof b.files[s.id] === 'string').map(s => ['put', 'files', { id: s.id, data: unb64(b.files[s.id]) }]);
-  await db.batch([...b.songs.map(s => ['put', 'songs', s]), ...b.sets.map(s => ['put', 'sets', s]), ...files, ['put', 'kv', { id: 'settings', ...b.settings }]]);
+  await db.batch([...b.songs.map(s => ['put', 'songs', s]), ...b.sets.map(s => ['put', 'sets', s]), ...files, ['put', 'kv', { id: 'settings', ...b.settings, driveKey: state.settings.driveKey }]]);
   await load();
 }
