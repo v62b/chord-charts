@@ -1,5 +1,6 @@
 // Reads a picture of a chart. Everything runs on the device, using Tesseract compiled for the browser.
-import { mightBeChords, looksLikeChords, settle, keyFrom, cleanLyric, readings } from './ocr-fix.js';
+import { loosen } from './rows.js';
+import { mightBeChords, looksLikeChords, settle, apart, commonChords, keyFrom, cleanLyric, readings } from './ocr-fix.js';
 
 const here = p => new URL(p, import.meta.url).href;
 let boot;
@@ -84,23 +85,104 @@ function chop(ink, row, skew, em) {
     if (cur && x - cur.x1 < em * 0.25) { cur.x1 = x + 1; cur.top = Math.min(cur.top, hi); cur.bottom = Math.max(cur.bottom, lo + 1); cur.ink += n; }
     else out.push(cur = { x, x1: x + 1, top: hi, bottom: lo + 1, ink: n });
   }
-  return out.filter(b => b.bottom - b.top > em * 0.42 && b.ink > em * 1.2);
+  return trim(ink, out, skew).filter(b => b.bottom - b.top > em * 0.42 && b.ink > em * 1.2);
+}
+// The strip a row is cut from can catch the tops of the lyrics below, or the feet of the line above. Keeps only the chord itself.
+function trim(ink, spots, skew) {
+  const runs = b => {
+    const out = [];
+    for (let y = b.top; y < b.bottom; y++) {
+      let n = 0; for (let x = b.x; x < b.x1; x++) if (ink.at(x, y)) n++;
+      if (!n) continue;
+      const r = out.at(-1);
+      if (r && y - r.bottom < 2) { r.bottom = y + 1; r.ink += n; } else out.push({ top: y, bottom: y + 1, ink: n });
+    }
+    return out;
+  };
+  const cutTo = (b, top, bottom) => {
+    let x = 1e9, x1 = -1, y0 = 1e9, y1 = -1, n = 0;
+    for (let y = Math.max(b.top, Math.round(top)); y < Math.min(b.bottom, Math.round(bottom)); y++) for (let i = b.x; i < b.x1; i++) if (ink.at(i, y)) { n++; if (i < x) x = i; if (i >= x1) x1 = i + 1; if (y < y0) y0 = y; if (y >= y1) y1 = y + 1; }
+    return n ? { x, x1, top: y0, bottom: y1, ink: n } : { ...b, ink: 0 };
+  };
+  const main = spots.map(b => { const rs = runs(b); return rs.length ? rs.reduce((p, r) => r.ink > p.ink ? r : p) : b; });
+  // Where most of the row's marks sit, for the ones that touch their neighbours and have no white gap to cut at.
+  const mids = spots.map(b => skew * (b.x + b.x1) / 2), big = main.map((r, i) => [r.top - mids[i], r.bottom - mids[i], r.ink]).filter(r => r[2] > 20).sort((p, q) => (p[1] - p[0]) - (q[1] - q[0]));
+  const usual = big.length > 2 ? big[big.length >> 1] : null;
+  return spots.map((b, i) => {
+    const r = main[i], h = usual && usual[1] - usual[0];
+    if (usual && r.bottom - r.top > h * 1.25) return cutTo(b, usual[0] + mids[i] - h * 0.12, usual[1] + mids[i] + h * 0.08);
+    return cutTo(b, r.top, r.bottom);
+  });
 }
 
-function crop(canvas, b, edge) {
+function crop(canvas, b, edge, k = 1) {
   const c = document.createElement('canvas'), w = b.x1 - b.x + 6, hgt = b.bottom - b.top + 6, g = c.getContext('2d');
-  c.width = w + edge * 2; c.height = hgt + edge * 2;
+  c.width = Math.round(w * k) + edge * 2; c.height = Math.round(hgt * k) + edge * 2;
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(canvas, b.x - 3, b.top - 3, w, hgt, edge, edge, w, hgt);
+  g.drawImage(canvas, b.x - 3, b.top - 3, w, hgt, edge, edge, w * k, hgt * k);
   return c;
 }
 async function readSpot(canvas, b) {
-  const tries = [];
-  for (const [mode, edge] of [[7, 24], [10, 12]]) {
-    const ws = (await look(crop(canvas, b, edge), mode)).flatMap(l => l.words);
-    tries.push({ t: ws.map(w => w.t).join(''), conf: Math.min(...ws.map(w => w.conf), 100) * (ws.length ? 1 : 0) });
-  }
+  const tries = [], go = async (mode, edge, k) => {
+    const ws = (await look(crop(canvas, b, edge, k), mode)).flatMap(l => l.words);
+    tries.push({ t: ws.map(w => w.t).join(''), conf: ws.length ? Math.min(...ws.map(w => w.conf)) : 0 });
+  };
+  await go(7, 24); await go(10, 12);
+  // Not clearly the same chord twice? Look again at other sizes, which catches small raised 7s and thin slashes.
+  const [p, q] = tries.map(t => readings(t.t)[0]);
+  if (!p || !q || p[0] !== q[0] || p[1] > 0.3 || tries[0].conf < 80) { await go(7, 30, 1.7); await go(7, 16, 0.7); }
   return tries;
+}
+
+// A small, size-free fingerprint of a mark, for spotting the same chord elsewhere on the page.
+const GW = 40, GH = 20;
+function print(ink, b) {
+  const g = new Float32Array(GW * GH), w = (b.x1 - b.x) / GW, h = (b.bottom - b.top) / GH;
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    let n = 0, d = 0;
+    for (let y = Math.floor(b.top + j * h); y < b.top + (j + 1) * h; y++) for (let x = Math.floor(b.x + i * w); x < b.x + (i + 1) * w; x++) { n++; d += ink.at(x, y) ? 1 : 0; }
+    g[j * GW + i] = n ? d / n : 0;
+  }
+  return g;
+}
+// Drawing a chord and comparing it with the page is the best check there is. Different builds of the same letters are close enough.
+const FACES = ['Arial, Helvetica, "Liberation Sans"', 'Inter', 'Verdana, "DejaVu Sans"', '"Times New Roman", "Liberation Serif"', '"Courier New", "Liberation Mono"', 'Calibri, Carlito, "Gill Sans"', '"Trebuchet MS", "Avenir Next"', 'Georgia'];
+const STYLES = FACES.flatMap(f => [700, 400].flatMap(w => [false, true].map(raised => ({ f, w, raised, made: new Map() }))));
+const pad2 = 20;
+let easel;
+function drawn(sym, style) {
+  let p = style.made.get(sym);
+  if (p) return p;
+  easel ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = 64, font = n => `${style.w} ${n}px ${style.f}`, m = style.raised && !sym.includes('/') && /^([A-G][#b]?m?(?!aj))(.+)$/.exec(sym), parts = m ? [[m[1], px, 0], [m[2], px * 0.66, -px * 0.33]] : [[sym, px, 0]];
+  easel.canvas.width = 460; easel.canvas.height = 130;
+  easel.fillStyle = '#fff'; easel.fillRect(0, 0, 460, 130); easel.fillStyle = '#000'; let x = pad2;
+  for (const [t, n, dy] of parts) { easel.font = font(n); easel.fillText(t, x, 90 + dy); x += easel.measureText(t).width; }
+  const { data } = easel.getImageData(0, 0, 460, 130), ink = { at: (i, j) => i >= 0 && j >= 0 && i < 460 && j < 130 && data[(j * 460 + i) * 4] < 150 };
+  let x0 = 460, x1 = 0, y0 = 130, y1 = 0;
+  for (let j = 0; j < 130; j++) for (let i = 0; i < 460; i++) if (ink.at(i, j)) { if (i < x0) x0 = i; if (i >= x1) x1 = i + 1; if (j < y0) y0 = j; if (j >= y1) y1 = j + 1; }
+  p = { x: x0, x1, top: y0, bottom: y1 }; p.print = print(ink, p);
+  style.made.set(sym, p);
+  return p;
+}
+function unlike(b, p) {
+  const ra = (b.x1 - b.x) / (b.bottom - b.top), rb = (p.x1 - p.x) / (p.bottom - p.top), stretch = Math.abs(Math.log(ra / rb));
+  if (stretch > 0.3) return 1;
+  let d = 0, n = 0; for (let i = 0; i < b.print.length; i++) { d += Math.abs(b.print[i] - p.print[i]); n += b.print[i] + p.print[i]; }
+  return d / (n || 1) + stretch * 0.8;
+}
+// Which typeface are this page's chords set in? Judged on the marks that were read without any doubt.
+function typeface(spots) {
+  const known = spots.filter(b => { const r = b.tries.slice(0, 2).map(t => readings(t.t)[0]); return r[0] && r[1] && r[0][0] === r[1][0] && r[0][1] <= 0.5; }).map(b => [b, readings(b.tries[0].t)[0][0]]).slice(0, 24);
+  if (known.length < 3) return null;
+  const best = STYLES.map(s => [median(known.map(([b, sym]) => unlike(b, drawn(sym, s)))), known.reduce((n, [b, sym]) => n + unlike(b, drawn(sym, s)), 0) / known.length, s]).sort((p, q) => p[0] + p[1] - q[0] - q[1])[0];
+  return best[0] < 0.3 ? best[2] : null;
+}
+// Compares a mark with every chord it might be. Returns the best two different answers.
+function lookalike(b, style, pool) {
+  const all = new Set([...pool, ...b.tries.flatMap(t => readings(t.t).map(r => r[0]))]), read = new Set(b.tries.map(t => readings(t.t)[0]?.[0]));
+  const ranked = [...all].map(sym => [unlike(b, drawn(sym, style)) - (read.has(sym) ? 0.03 : 0), sym]).sort((p, q) => p[0] - q[0]);
+  return { sym: ranked[0][1], d: ranked[0][0], gap: (ranked[1]?.[0] ?? 1) - ranked[0][0], read: read.has(ranked[0][1]) };
 }
 
 // Marks the page pass walked right past, usually a lone chord with white space all around it.
@@ -123,10 +205,13 @@ function overlooked(ink, words, em) {
   return out.slice(0, 80);
 }
 
+const isBar = (b, em) => /^[|\[\]!lI1:]{1,2}$/.test(b.t) && b.x1 - b.x < em * 0.3, isMark = b => /^(\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?n\.?c\.?\)?|[-–—.]+)$/i.test(b.t);
 // Returns { width, height, items } in the same shape a text PDF gives, so both go through the same chart builder.
-export async function readPicture(canvas) {
-  const ink = inkOf(canvas), lines = [];
-  for (const [i, a] of areas(ink).entries()) for (const l of await look(a.whole ? canvas : cut(canvas, a), 4, a.x, a.y)) lines.push({ ...l, area: i });
+export async function readPicture(picture) {
+  let ink = inkOf(picture), places = areas(ink); const lines = [];
+  const air = loosen(picture, ink, places), canvas = air.canvas;
+  if (canvas !== picture) { ink = inkOf(canvas); places = air.places; }
+  for (const [i, a] of places.entries()) for (const l of await look(a.whole ? canvas : cut(canvas, a), 4, a.x, a.y)) lines.push({ ...l, area: i });
   const skew = median(lines.map(l => l.slope).filter(s => s != null)) || 0;
   const body = median(lines.map(l => sizeOf(l.words)).filter(Boolean)) || 40, items = [];
   const put = (w, t, size, extra) => items.push({ str: t, x: w.x, y: w.base - skew * w.x, w: w.x1 - w.x, size, cx: w.cx?.length === t.length ? w.cx : null, ...extra });
@@ -140,8 +225,9 @@ export async function readPicture(canvas) {
       // The page pass gets a vote too, when it saw exactly this one mark as one word.
       const over = l.words.filter(w => Math.min(w.x1, b.x1) - Math.max(w.x, b.x) > 3);
       if (over.length === 1 && spots.filter(o => Math.min(over[0].x1, o.x1) - Math.max(over[0].x, o.x) > 3).length === 1) b.tries.push({ t: over[0].t, conf: over[0].conf });
-      const best = b.tries.reduce((p, q) => q.conf > p.conf ? q : p); b.t = best.t; b.conf = best.conf;
+      const clean = b.tries.filter(t => readings(t.t)[0]?.[1] <= 0.5 || /^[|x\d()]+$/.test(t.t)), best = (clean.length ? clean : b.tries).reduce((p, q) => q.conf > p.conf ? q : p); b.t = best.t; b.conf = best.conf;
     }
+    l.maybe = spots;
     if (!looksLikeChords(spots) && !looksLikeChords(l.words)) return false;
     l.spots = spots; rows.push(l);
     return true;
@@ -155,21 +241,48 @@ export async function readPicture(canvas) {
     for (const w of [...l.words].sort((a, b) => a.x - b.x)) parts.length && w.x - parts.at(-1).words.at(-1).x1 < body * 1.6 ? parts.at(-1).words.push(w) : parts.push({ words: [w], area: l.area });
     if (parts.length > 1) { kept.pop(); for (const p of parts) { await judge(p); kept.push(p); } }
   }
+  // A whole row can be walked past too. Any row of marks with next to nothing read on it gets judged by itself.
+  for (const r of air.rows) {
+    const on = r.marks.filter(m => m.bottom - m.top > body * 0.4), got = on.filter(m => lines.some(l => l.words.some(w => Math.min(w.x1, m.x1) > Math.max(w.x, m.x) && Math.min(w.bottom, m.bottom) - Math.max(w.top, m.top) > (m.bottom - m.top) * 0.5)));
+    if (!on.length || got.length > on.length * 0.4 || r.x1 - r.x < body * 0.3) continue;
+    const l = { area: r.area, words: [{ t: '', conf: 0, x: r.x, x1: r.x1, top: r.top + skew * r.x, bottom: r.bottom + skew * r.x, base: r.base + skew * (r.x + r.x1) / 2 }] };
+    if (await judge(l)) { l.words[0].x = r.x; lines.push(l); kept.push(l); }
+  }
   const extra = [];
   for (const b of overlooked(ink, lines.flatMap(l => l.words), body)) {
     b.tries = await readSpot(canvas, b);
     if (looksLikeChords([{ t: b.tries[0].t, conf: b.tries[0].conf }]) && /[A-G]/.test(b.tries[0].t)) extra.push(b);
   }
   const key = keyFrom(lines.map(l => l.words.map(w => w.t).join(' ')), rows.flatMap(l => l.spots.flatMap(w => readings(w.t)[0]?.[0] || [])));
+  const real = b => !isBar(b, body) && !isMark(b), pool = commonChords(key);
+  for (const l of kept) for (const b of l.maybe || []) b.print = print(ink, b);
+  const style = typeface(rows.flatMap(l => l.spots).filter(real));
+  if (style) for (const l of kept) if (l.maybe) {
+    for (const b of l.maybe) if (real(b)) b.like = lookalike(b, style, pool);
+    // A row the letters alone couldn't settle still counts if it looks like chords.
+    const marks = l.maybe.filter(b => b.like);
+    if (!l.spots && marks.length && marks.every(b => b.like.d < 0.2)) { l.spots = l.maybe; rows.push(l); }
+  }
+  for (const l of rows) l.spots = l.spots.flatMap(b => {
+    b.got = settle(b.tries, key);
+    const k = b.like;
+    if (k && k.d < 0.3 && k.gap > 0.015 && (b.got?.unsure !== false || k.gap > 0.08)) b.got = { sym: k.sym, cost: 0, unsure: !(k.d < 0.24 && ((k.read && k.gap > 0.03) || k.gap > 0.07)) };
+    else if (k && b.got && k.sym === b.got.sym && k.d < 0.24) b.got.unsure = false;
+    if (b.got && b.got.cost <= 1) return [b];
+    const two = b.tries.map(t => apart(t.t)).find(Boolean);
+    if (!two) return [b];
+    const at = b.x + (b.x1 - b.x) * two[0].length / (two[0].length + two[1].length);
+    return [{ ...b, x1: at, t: two[0], got: { sym: readings(two[0])[0][0], unsure: true } }, { ...b, x: at, t: two[1], got: { sym: readings(two[1])[0][0], unsure: true } }];
+  });
   for (const l of kept) {
     const size = sizeOf(l.words) || body;
     if (!l.spots) { l.words.forEach((w, i) => put(w, cleanLyric(w.t, i, l.words), size, { area: l.area })); continue; }
     const base = median(l.words.map(w => w.base - skew * w.x));
     for (const b of l.spots) {
       b.base = base + skew * b.x;
-      if (/^[|\[\]!lI1:]{1,2}$/.test(b.t) && b.x1 - b.x < body * 0.3) { put(b, '|', body, { area: l.area }); continue; }
-      if (/^(\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?n\.?c\.?\)?|[-–—.]+)$/i.test(b.t)) { put(b, b.t, body, { area: l.area }); continue; }
-      const c = settle(b.tries, key);
+      if (isBar(b, body)) { put(b, '|', body, { area: l.area }); continue; }
+      if (isMark(b)) { put(b, b.t, body, { area: l.area }); continue; }
+      const c = b.got;
       // Something chord-like that can't be made out stays visible, in brackets, rather than vanishing.
       put(b, c ? c.sym : `(${b.t.replace(/[()\s]/g, '') || '?'}?)`, body, { area: l.area, unsure: c ? c.unsure : true });
     }

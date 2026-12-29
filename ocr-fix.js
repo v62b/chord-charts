@@ -1,11 +1,11 @@
 // Cleans up what the reader saw. Pure functions, no DOM.
-import { parseChord, parseKey, guessKey } from './music.js';
+import { parseChord, parseKey, guessKey, numberBar } from './music.js';
 
 // Slips the reader makes on chords: "/" as I, "#" as 4 or H, "b" as 6 or h, and so on. Cost says how big a stretch each is.
 const SWAPS = [
   [/^([A-G])[a-g](?=$|\/|[Il1|](?=[A-G]))/, (m, a) => m[1] === a.toLowerCase() ? a : m, 0.2],
   [/^[£€]/, m => m === '£' ? 'E' : 'C', 1], [/^8/, 'B', 1], [/^6/, 'G', 1], [/^[0OQ]/, 'D', 2], [/^[oO0]$/, 'C', 1.5], [/^c/, 'C', 1], [/^f/, 'F', 1], [/^e/, 'E', 1.5],
-  [/\/[Il1|]+(?=[A-G])/, '/', 0.5], [/(?<=.)[Il1|\\]\/?(?=[A-G][#b]?$)/, '/', 0.5], [/(?<=.)7(?=[A-G][#b]?$)/, '/', 1.5],
+  [/\/[Il1i|!]+(?=[A-Gc])/, '/', 0.5], [/(?<=.)[Il1i|!\\]\/?(?=[A-Gc][#b]?$)/, '/', 0.5], [/(?<=\/)[ce]$/, m => m.toUpperCase(), 1], [/(?<=[A-G][#b]?m?7?)[Il1i|]e$/, '/E', 1], [/(?<=^[A-G][#b]?)(?=[A-G][#b]?$)/, '/', 1.6], [/(?<=.)7(?=[A-G][#b]?$)/, '/', 1.5],
   [/(?<=^[A-G]|\/[A-G])(?:[H¥¢%]|tt|ft|ff|\+t|ti|4#|#4)/, '#', 1], [/(?<=^[FCGDA]|\/[FCGDA])4/, '#', 1.5],
   [/(?<=^[BEADG]|\/[BEADG])(?:[hþ]|[6D°o]|[lI]o)(?!im)/, 'b', 1], [/(?:5us|su5|sys|sts|svs)/, 'sus', 0.5], [/(?:[éè®]6?|(\d)\1)$/, (m, d) => d || '6', 0.5], [/susd/, 'sus4', 0.5], [/(?<=[A-G][#b]?)(?:rn|nn|M(?!aj|\d))/, 'm', 0.5],
   [/[.,;:'"`’‘_~-]+$/, '', 0.3], [/^[.,;:'"`’‘_~|-]+/, '', 0.3], [/(?<=[A-Gmb#])[?’”'"]$/, '7', 0.4], [/(?<=[A-Gmb#])[zZ]$/, '7', 1],
@@ -38,6 +38,14 @@ export function strangeness(sym, keyName) {
   return s;
 }
 
+// "CC/E" is two chords printed close together. Returns the pieces, or null.
+export function apart(t) {
+  if (readings(t).some(r => r[1] <= 1)) return null;
+  const cuts = [...t.matchAll(/(?<=.)(?<!\/)[A-G]/g)].map(m => m.index);
+  for (const i of cuts) { const a = t.slice(0, i), b = t.slice(i); if (readings(a)[0]?.[1] <= 0.5 && readings(b)[0]?.[1] <= 0.5) return [a, b]; }
+  return null;
+}
+
 // tries: several looks at the same spot, as [{ t, conf }]. Agreement between looks is what earns trust.
 export function settle(tries, key) {
   const seen = new Map();
@@ -53,6 +61,14 @@ export function settle(tries, key) {
   const [top, next] = [...seen.values()].sort((x, y) => rank(x) - rank(y));
   const sure = top.by.size === tries.length && tries.length > 1 && top.cost <= 0.5 && Math.max(...tries.map(t => t.conf)) > 55 && (!next || rank(next) - rank(top) > 0.5);
   return { sym: top.s, unsure: !sure || strangeness(top.s, key) >= 1, cost: top.cost };
+}
+
+// Chords worth comparing a hard-to-read mark against.
+export function commonChords(keyName) {
+  const bar = numberBar(keyName).map(b => b.chord.replace('°', '')), roots = [...new Set(bar.map(c => c.replace('m', '')))], out = new Set(bar);
+  for (const r of roots) for (const q of ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus', '2', 'sus2']) out.add(r + q);
+  for (const c of bar) for (const b of roots) if (c.replace('m', '') !== b) out.add(`${c}/${b}`);
+  return out;
 }
 
 const BAR = /^[|\[\]lI!:]{1,2}$/, EXTRA = /^(?:\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?N\.?C\.?\)?|[-–—.|/]+)$/i;

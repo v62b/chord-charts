@@ -1,5 +1,5 @@
 self.APP = {
- "version": "ce10ef52bd",
+ "version": "1c63970131",
  "assets": [
   "./",
   "assets.js",
@@ -18,6 +18,7 @@ self.APP = {
   "parse.js",
   "pdf-read.js",
   "pdf.js",
+  "rows.js",
   "samples/amazing-grace.pdf",
   "samples/come-thou-fount.pdf",
   "samples/doxology.pdf",

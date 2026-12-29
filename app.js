@@ -2,7 +2,7 @@ import { h, btn, sheet, toast, confirmSheet } from './ui.js';
 import * as store from './store.js';
 import { state, saveSong, saveSet, saveSettings, uid, noteCount, unsureCount } from './store.js';
 import * as db from './db.js';
-import { readChart, stopReader, openPdf } from './pdf.js';
+import { readChart, stopReader, openPdf, READER } from './pdf.js';
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
 import { openEditor } from './editor.js';
@@ -61,7 +61,11 @@ function banners() {
   if (newVersion) out.push(h('div', { class: 'banner' }, h('p', null, 'A new version of the app is ready.'), btn('Update now', () => { newVersion.postMessage('use-new-version'); }, { class: 'go' })));
   if (isApple && !isHome) out.push(h('div', { class: 'banner' }, h('p', null, h('b', null, 'Put this on your Home Screen before you add charts. '), 'Tap the Share button in Safari, then Add to Home Screen, and open it from the new icon. Charts added here in Safari stay in Safari.')));
   const pics = importing ? [] : pictures().filter(s => !imports.some(r => r.id === s.id));
-  if (pics.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `${plural(pics.length, 'song')} in your library ${pics.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}. The app can read ${pics.length === 1 ? 'it' : 'them'} and rebuild ${pics.length === 1 ? 'it as a chart' : 'them as charts'}.`), btn('Rebuild now', rebuildPictures, { class: 'go' })));
+  if (pics.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `${plural(pics.length, 'song')} in your library ${pics.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}. The app can read ${pics.length === 1 ? 'it' : 'them'} and rebuild ${pics.length === 1 ? 'it as a chart' : 'them as charts'}.`), btn('Rebuild now', () => rebuildPictures(pictures()), { class: 'go' })));
+  const old = importing ? [] : outdated();
+  if (old.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `The app reads picture charts much better now. ${plural(old.length, 'chart')} in your library ${old.length === 1 ? 'was' : 'were'} read the old way.`),
+    btn('Read again', () => confirmSheet(`Read ${plural(old.length, 'chart')} again?`, 'Each chart is rebuilt from its original PDF, which replaces any chord or word fixes you made to it by hand. Your notes, keys and set lists stay.', 'Read again', () => rebuildPictures(old)), { class: 'go' }),
+    btn('Keep as they are', async () => { try { for (const s of old) { s.reader = READER; await saveSong(s); } } catch (e) { fail("That couldn't be saved.")(e); } render(); })));
   return out;
 }
 
@@ -220,7 +224,7 @@ function importScreen() {
       if (!s) return r.error ? h('div', { class: 'row' }, h('div', { class: 'main' }, h('b', null, r.name), h('span', { class: 'sub', style: 'color:var(--bad)' }, r.error))) : null;
       const old = r.dup && state.songs.get(r.dup);
       const check = unsureCount(s);
-      const note = r.failed ? "This picture couldn't be read. You can still view the original pages." : !s.lines.length ? "No chords could be found in this PDF. You can still view the original pages, turn them, and use the number bar."
+      const note = r.failed && s.lines.length ? "This one couldn't be read again, so it's just as it was." : r.failed ? "This picture couldn't be read. You can still view the original pages." : !s.lines.length ? "No chords could be found in this PDF. You can still view the original pages, turn them, and use the number bar."
         : `${plural(r.chords, 'chord')} read${s.scanned ? ' from a picture' : ''}. ${s.keyFound ? `Key of ${pretty(s.key)}.` : `The chart doesn't say its key. My best guess is ${pretty(s.key)}, so please check it.`}${s.scanned ? (check ? ` ${plural(check, 'chord')} to check, underlined in the chart.` : '') + ' Compare it with the original before you rely on it.' : ''}`;
       return h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub', style: s.keyFound && r.chords && !check ? null : 'color:var(--note)' }, note, old ? ' You already have a song with this title.' : '')),
         old ? btn('Replace old one', () => replaceSong(old, s, r)) : null, s.scanned && s.lines.length ? btn(check ? 'Check chords' : 'Compare', () => editChart(s, render)) : null, btn('Edit', () => editSong(s), { class: 'quiet' }));
@@ -249,21 +253,22 @@ async function importFiles(files) {
 }
 // Songs imported before the app could read pictures, or where reading failed.
 const pictures = () => songs().filter(s => s.original && !s.lines.length);
-async function rebuildPictures() {
+const outdated = () => songs().filter(s => s.original && s.scanned && s.lines.length && s.reader < READER);
+async function rebuildPictures(list) {
   if (importing) return;
   tab = 'import'; imports = [];
-  const list = pictures();
   for (const [i, s] of list.entries()) {
     const say = (n, of) => { importing = `Rebuilding ${i + 1} of ${list.length}: ${s.title}${of > 1 ? ` (page ${n} of ${of})` : ''}…`; render(); };
     say(1, 1);
     try {
       const f = await db.get('files', s.id); if (!f) throw new Error('no file');
       const r = await readChart(f.data, say);
-      if (!r.lines.length) { imports.push({ id: s.id, chords: 0 }); continue; }
+      if (!r.lines.length) { imports.push({ id: s.id, chords: 0, failed: !!s.lines.length }); continue; }
       const flat = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
       // Swap a file name for the real title, but leave a title the player typed alone.
       const title = r.title && flat(s.title).includes(flat(r.title)) ? r.title : s.title;
-      const next = store.cleanSong({ ...s, title, artist: s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: true });
+      const next = store.cleanSong({ ...s, title, artist: s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: true, reader: r.reader });
+      if (s.lines.length) store.carryNotes(s, next);
       await saveSong(next); imports.push({ id: s.id, chords: r.chordCount });
     } catch (e) { console.error(e); imports.push({ id: s.id, chords: 0, failed: true }); }
   }
