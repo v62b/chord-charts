@@ -25,6 +25,38 @@ export async function openPdf(data) {
       await page.render({ canvas, viewport: vp }).promise;
       return canvas;
     },
+    // For the reader: about 300 dots per inch on a letter page, whatever the screen is.
+    async picture(n) {
+      const page = await doc.getPage(n), base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(2550 / Math.min(base.width, base.height), 3600 / Math.max(base.width, base.height)) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+      await page.render({ canvas, viewport: vp }).promise;
+      return canvas;
+    },
     close: () => doc.loadingTask.destroy(),
   };
 }
+
+// Rebuilds a chart from pictures of its pages.
+export async function readPictures(data, step = () => {}) {
+  const { readPicture } = await import('./ocr.js');
+  const pdf = await openPdf(data), pages = [];
+  try {
+    for (let n = 1; n <= pdf.pages; n++) {
+      step(n, pdf.pages);
+      const canvas = await pdf.picture(n);
+      pages.push(await readPicture(canvas));
+      canvas.width = canvas.height = 0;   // Safari holds canvas memory until it's emptied
+    }
+  } finally { pdf.close(); }
+  return parsePages(pages);
+}
+// Text if the PDF has it. If not, or if no chords turn up in the text, reads the pages as pictures.
+export async function readChart(data, step) {
+  const plain = await parsePdf(data);
+  if (plain.hasText && plain.chordCount) return plain;
+  const seen = await readPictures(data, step);
+  return seen.chordCount ? { ...seen, scanned: true } : { ...plain, lines: [], chordCount: 0, title: plain.title || seen.title };
+}
+export const stopReader = async () => (await import('./ocr.js')).stopReader();

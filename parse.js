@@ -5,6 +5,7 @@
 //   { type: 'lyric', text, chords: [{ pos, sym }] }   pos is an index into text
 //   { type: 'chords', items: [{ c: 'G' } | { t: '|' }] }
 //   { type: 'gap' }
+// A chord read from a picture may carry unsure: true until the player checks it.
 // Any line except a gap may carry a note: 'typed by the player'.
 import { parseChord, guessKey, parseKey } from './music.js';
 
@@ -56,7 +57,7 @@ function placeChords(parts, row) {
   const chords = [];
   for (const p of parts) {
     if (!isChordWord(p.t)) { if (/[a-z]/i.test(p.t)) chords.push({ pos: 0, sym: p.t, x: p.x, mark: true }); continue; }
-    chords.push({ sym: p.t, x: p.x, x1: p.x1 });
+    chords.push({ sym: p.t, x: p.x, x1: p.x1, unsure: p.unsure });
   }
   let last = -1;
   const out = [];
@@ -79,12 +80,12 @@ function placeChords(parts, row) {
     }
     if (pos <= last) { pos = last + 1; while (text.length <= pos) { text += ' '; cx.push(end); end += sp; } }
     last = pos;
-    out.push(c.mark ? { pos, sym: c.sym, mark: true } : { pos, sym: c.sym });
+    out.push(c.mark ? { pos, sym: c.sym, mark: true } : { pos, sym: c.sym, ...(c.unsure ? { unsure: true } : {}) });
   }
   return { type: 'lyric', text, chords: out };
 }
 
-const chordsOnly = parts => ({ type: 'chords', items: parts.map(p => isChordWord(p.t) ? { c: p.t } : { t: p.t }) });
+const chordsOnly = parts => ({ type: 'chords', items: parts.map(p => isChordWord(p.t) ? { c: p.t, ...(p.unsure ? { unsure: true } : {}) } : { t: p.t }) });
 
 // rows: [{ words: [{ t, x, x1, cx }], y, size, sp, page, bracket? }] in reading order
 function assemble(rows, { header }) {
@@ -187,13 +188,14 @@ function toWords(items) {
   // Split each run at spaces, sharing its real width between letters, then rejoin pieces that touch.
   const pieces = [];
   for (const it of items) {
+    if (it.cx) { pieces.push({ t: it.str, x: it.x, x1: it.x + it.w, cx: [...it.cx], size: it.size, unsure: it.unsure }); continue; }
     const width = widths(it);
     let x = it.x, cur = null;
     for (const c of it.str) {
       const w = width(c);
       if (/\s/.test(c)) cur = null;
       else {
-        if (!cur) pieces.push(cur = { t: '', x, x1: x, cx: [], size: it.size });
+        if (!cur) pieces.push(cur = { t: '', x, x1: x, cx: [], size: it.size, unsure: it.unsure });
         for (const u of c.split('')) { cur.t += u; cur.cx.push(x); }
         cur.x1 = x + w;
       }
@@ -206,7 +208,7 @@ function toWords(items) {
     const last = words.at(-1);
     // Drop text drawn twice to fake bold.
     if (last && Math.abs(last.x - p.x) < 0.8 && last.t === p.t) continue;
-    if (last && p.x - last.x1 < 0.13 * Math.max(p.size, last.size) && p.x >= last.x) { last.t += p.t; last.cx.push(...p.cx); last.x1 = p.x1; last.size = Math.max(last.size, p.size); }
+    if (last && p.x - last.x1 < 0.13 * Math.max(p.size, last.size) && p.x >= last.x) { last.t += p.t; last.cx.push(...p.cx); last.x1 = p.x1; last.size = Math.max(last.size, p.size); last.unsure ||= p.unsure; }
     else words.push({ ...p, cx: [...p.cx] });
   }
   return words;
@@ -252,8 +254,9 @@ export function parsePages(pages) {
   pages.forEach((p, page) => {
     const items = p.items.filter(i => i.str.trim() && i.size > 0);
     let all = toRows(items);
-    const gut = findGutter(all, p.width);
-    let cols = [all];
+    const gut = !p.areas && findGutter(all, p.width);
+    // A page read from a picture arrives already sorted into columns.
+    let cols = p.areas > 1 ? Array.from({ length: p.areas }, (_, a) => toRows(items.filter(i => i.area === a))) : [all];
     if (gut) {
       const wide = new Set(all.flatMap(r => runsOf(r).filter(u => u.x < gut.g - 2 && u.x1 > gut.g + 2 && u.lyric).map(() => r)));
       const head = all.filter(r => r.y < gut.top - 1.6 * r.size && ![...wide].every(w => w.y < r.y) && wide.size && r.y <= Math.max(...[...wide].filter(w => w.y < gut.top).map(w => w.y), -1));

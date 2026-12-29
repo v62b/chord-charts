@@ -1,8 +1,8 @@
 import { h, btn, sheet, toast, confirmSheet } from './ui.js';
 import * as store from './store.js';
-import { state, saveSong, saveSet, saveSettings, uid, noteCount } from './store.js';
+import { state, saveSong, saveSet, saveSettings, uid, noteCount, unsureCount } from './store.js';
 import * as db from './db.js';
-import { parsePdf } from './pdf.js';
+import { readChart, stopReader, openPdf } from './pdf.js';
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
 import { openEditor } from './editor.js';
@@ -60,6 +60,8 @@ function banners() {
   const out = [];
   if (newVersion) out.push(h('div', { class: 'banner' }, h('p', null, 'A new version of the app is ready.'), btn('Update now', () => { newVersion.postMessage('use-new-version'); }, { class: 'go' })));
   if (isApple && !isHome) out.push(h('div', { class: 'banner' }, h('p', null, h('b', null, 'Put this on your Home Screen before you add charts. '), 'Tap the Share button in Safari, then Add to Home Screen, and open it from the new icon. Charts added here in Safari stay in Safari.')));
+  const pics = importing ? [] : pictures().filter(s => !imports.some(r => r.id === s.id));
+  if (pics.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `${plural(pics.length, 'song')} in your library ${pics.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}. The app can read ${pics.length === 1 ? 'it' : 'them'} and rebuild ${pics.length === 1 ? 'it as a chart' : 'them as charts'}.`), btn('Rebuild now', rebuildPictures, { class: 'go' })));
   return out;
 }
 
@@ -158,7 +160,7 @@ function libraryScreen() {
   const fill = () => {
     const found = songs().filter(s => match(s, query));
     list.replaceChildren(...(found.length ? found.map(s => h('div', { class: 'row' },
-      h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub' }, [s.artist, s.tempo && `${s.tempo} bpm`, noteCount(s) && plural(noteCount(s), 'note'), !s.lines.length && 'original pages only'].filter(Boolean).join(' · '))),
+      h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub' }, [s.artist, s.tempo && `${s.tempo} bpm`, noteCount(s) && plural(noteCount(s), 'note'), !s.lines.length && 'original pages only', unsureCount(s) && `${plural(unsureCount(s), 'chord')} to check`].filter(Boolean).join(' · '))),
       h('span', { class: 'sub', style: 'font-size:21px;font-weight:600;color:#cbbdff' }, pretty(s.playKey || s.key)), btn('Edit', () => editSong(s), { class: 'quiet' })))
       : [h('div', { class: 'empty' }, state.songs.size ? 'No songs match that search.' : ['Your library is empty.', h('div', null, btn('Import charts', () => go('import'), { class: 'go' }), btn('Load sample hymns', loadSamples))])]));
   };
@@ -189,7 +191,8 @@ function editChart(s, done, key) {
     key: key || s.playKey || s.key,
     onSave: async lines => { await saveLines(s, lines); done?.(); },
     onWords: () => editWords(s, done),
-    fromPdf: async () => { const f = await db.get('files', s.id), fresh = { lines: (await parsePdf(f.data)).lines, topNote: '' }; store.carryNotes({ ...s, topNote: '' }, fresh); return fresh.lines; },
+    openPages: s.original ? async () => openPdf((await db.get('files', s.id)).data) : null,
+    fromPdf: async () => { const f = await db.get('files', s.id), fresh = { lines: (await readChart(f.data)).lines, topNote: '' }; stopReader(); store.carryNotes({ ...s, topNote: '' }, fresh); return fresh.lines; },
   });
 }
 function editWords(s, done) {
@@ -211,24 +214,24 @@ function importScreen() {
   const file = h('input', { type: 'file', accept: '.pdf,application/pdf', multiple: true, hidden: true, onchange: e => { const fs = [...e.target.files]; e.target.value = ''; importFiles(fs); } });
   return [
     h('div', { class: 'top' }, h('div', null, h('h1', null, 'Import')), file, btn('Choose PDFs', () => file.click(), { class: 'go', disabled: !!importing })),
-    h('p', { class: 'status' }, importing || 'Pick one or more chart PDFs from Files. They stay on this iPad and are never uploaded.'),
+    h('p', { class: 'status' }, importing || 'Pick one or more chart PDFs from Files. They stay on this iPad and are never uploaded. Pictures and scans are read and rebuilt as charts, right here.'),
     imports.length ? h('div', { class: 'list' }, imports.map(r => {
       const s = state.songs.get(r.id);
       if (!s) return r.error ? h('div', { class: 'row' }, h('div', { class: 'main' }, h('b', null, r.name), h('span', { class: 'sub', style: 'color:var(--bad)' }, r.error))) : null;
       const old = r.dup && state.songs.get(r.dup);
-      const note = !s.lines.length ? 'This PDF is a picture of a page, so its key can\'t be changed. You can still view it, turn pages, and use the number bar.' : !r.chords ? 'No chords found. Check the chart before you rely on it.' : `${plural(r.chords, 'chord')} read. ${s.keyFound ? `Key of ${pretty(s.key)}, from the chart.` : `The chart doesn't say its key. My best guess is ${pretty(s.key)}, so please check it.`}`;
-      return h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub', style: s.keyFound && r.chords ? null : 'color:var(--note)' }, note, old ? ' You already have a song with this title.' : '')),
-        old ? btn('Replace old one', () => replaceSong(old, s, r)) : null, btn('Edit', () => editSong(s), { class: 'quiet' }));
+      const check = unsureCount(s);
+      const note = r.failed ? "This picture couldn't be read. You can still view the original pages." : !s.lines.length ? "No chords could be found in this PDF. You can still view the original pages, turn them, and use the number bar."
+        : `${plural(r.chords, 'chord')} read${s.scanned ? ' from a picture' : ''}. ${s.keyFound ? `Key of ${pretty(s.key)}.` : `The chart doesn't say its key. My best guess is ${pretty(s.key)}, so please check it.`}${s.scanned ? (check ? ` ${plural(check, 'chord')} to check, underlined in the chart.` : '') + ' Compare it with the original before you rely on it.' : ''}`;
+      return h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub', style: s.keyFound && r.chords && !check ? null : 'color:var(--note)' }, note, old ? ' You already have a song with this title.' : '')),
+        old ? btn('Replace old one', () => replaceSong(old, s, r)) : null, s.scanned && s.lines.length ? btn(check ? 'Check chords' : 'Compare', () => editChart(s, render)) : null, btn('Edit', () => editSong(s), { class: 'quiet' }));
     })) : null,
     state.songs.size ? null : h('div', { class: 'group', style: 'margin-top:24px' }, h('h2', null, 'Just trying it out?'), h('p', null, 'Load five public-domain hymns and a sample set list. You can delete them later.'), btn('Load sample hymns', loadSamples, { disabled: !!importing })),
   ];
 }
-async function importOne(name, data, extra) {
-  const p = await parsePdf(data);
+async function importOne(name, data, extra, step) {
+  const p = await readChart(data, step);
   const title = p.title || name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ');
-  // A page of plain text with no chords isn't a chart we can redraw, so show its original pages.
-  const usable = p.hasText && p.chordCount > 0;
-  const song = store.cleanSong({ ...p, id: uid(), title, lines: usable ? p.lines : [], original: true, added: Date.now(), ...extra });
+  const song = store.cleanSong({ ...p, id: uid(), title,  original: true, added: Date.now(), ...extra });
   const dup = songs().find(s => s.title.toLowerCase() === song.title.toLowerCase());
   await store.addSong(song, data);
   return { id: song.id, name, chords: p.chordCount, dup: dup?.id };
@@ -238,10 +241,33 @@ async function importFiles(files) {
   imports = [];
   for (const [i, f] of files.entries()) {
     importing = `Reading ${i + 1} of ${files.length}: ${f.name}`; if (tab === 'import') render();
-    try { imports.push(await importOne(f.name, await f.arrayBuffer())); }
+    const step = (n, of) => { importing = `Reading ${i + 1} of ${files.length}: ${f.name}. It's a picture, so this takes a little longer${of > 1 ? ` (page ${n} of ${of})` : ''}…`; if (tab === 'import') render(); };
+    try { imports.push(await importOne(f.name, await f.arrayBuffer(), null, step)); }
     catch (e) { console.error(e); imports.push({ name: f.name, error: e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : "This file couldn't be read as a PDF." }); }
   }
-  importing = ''; keepStorage(); render();
+  importing = ''; stopReader(); keepStorage(); render();
+}
+// Songs imported before the app could read pictures, or where reading failed.
+const pictures = () => songs().filter(s => s.original && !s.lines.length);
+async function rebuildPictures() {
+  if (importing) return;
+  tab = 'import'; imports = [];
+  const list = pictures();
+  for (const [i, s] of list.entries()) {
+    const say = (n, of) => { importing = `Rebuilding ${i + 1} of ${list.length}: ${s.title}${of > 1 ? ` (page ${n} of ${of})` : ''}…`; render(); };
+    say(1, 1);
+    try {
+      const f = await db.get('files', s.id); if (!f) throw new Error('no file');
+      const r = await readChart(f.data, say);
+      if (!r.lines.length) { imports.push({ id: s.id, chords: 0 }); continue; }
+      const flat = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+      // Swap a file name for the real title, but leave a title the player typed alone.
+      const title = r.title && flat(s.title).includes(flat(r.title)) ? r.title : s.title;
+      const next = store.cleanSong({ ...s, title, artist: s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: true });
+      await saveSong(next); imports.push({ id: s.id, chords: r.chordCount });
+    } catch (e) { console.error(e); imports.push({ id: s.id, chords: 0, failed: true }); }
+  }
+  importing = ''; stopReader(); render();
 }
 async function replaceSong(old, fresh, r) {
   const next = { ...fresh, id: old.id, playKey: old.playKey, added: old.added, topNote: '' };
@@ -289,7 +315,7 @@ function settingsScreen() {
       h('p', { class: st.lastBackup ? '' : 'bad' }, st.lastBackup ? `Last backup: ${new Date(st.lastBackup).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup made yet.'),
       h('div', { class: 'btns' }, backup ? btn('Save the backup file', shareBackup, { class: 'go' }) : btn('Make a backup', prepareBackup, { class: 'go', disabled: !state.songs.size }), btn('Restore from a backup', () => file.click()), file)),
     h('section', { class: 'group' }, h('h2', null, 'Offline'), app, h('p', null, persisted ? 'This iPad has agreed to protect the app\'s storage from automatic cleanup.' : 'This iPad hasn\'t promised to protect the app\'s storage from automatic cleanup, so keep a recent backup.')),
-    h('section', { class: 'group' }, h('h2', null, 'About'), h('p', null, `Alpha version ${APP?.version || 'unknown'}. Uses PDF.js (Apache 2.0) and the Inter typeface (SIL Open Font License).`)),
+    h('section', { class: 'group' }, h('h2', null, 'About'), h('p', null, `Alpha version ${APP?.version || 'unknown'}. Uses PDF.js and Tesseract (Apache 2.0), and the Inter typeface (SIL Open Font License).`)),
   ];
 }
 function teach(which) {
@@ -338,7 +364,9 @@ async function startWorker() {
   const first = !navigator.serviceWorker.controller; let reloading = false;
   // Swap versions only when the player asked for it, never in the middle of a set.
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (first && !newVersion) return render(); if (newVersion && !reloading) { reloading = true; location.reload(); } });
-  const reg = await navigator.serviceWorker.register('sw.js');
+  const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+  // An app left open for days would otherwise never look for a new version.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) reg.update().catch(() => {}); });
   const offer = w => { if (w && navigator.serviceWorker.controller) { newVersion = w; render(); } };
   offer(reg.waiting);
   reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });

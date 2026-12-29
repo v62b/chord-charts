@@ -33,18 +33,21 @@ export function tidy(line) {
   line.text = line.text.trimEnd().padEnd((line.chords.at(-1)?.pos ?? -1) + 1);
 }
 
-export function openEditor(song, { key, onSave, onWords, fromPdf }) {
-  const playing = key || song.key;
+export function openEditor(song, { key, onSave, onWords, fromPdf, openPages }) {
+  let playing = key || song.key;
   const show = sym => transpose(sym, song.key, playing), store = sym => transpose(sym, playing, song.key);
   let blocks = toBlocks(song.lines), past = [], future = [], penAt = -1e9;
   const saved = JSON.stringify(toLines(blocks));
   const dirty = () => JSON.stringify(toLines(blocks)) !== saved;
 
+  const sub = h('div'), pane = h('div', { class: 'peek', hidden: true }), peekB = btn('Original', peek, { 'aria-pressed': 'false' });
+  let pages = null;
+  const flagged = () => blocks.flatMap(b => b.lines).flatMap(l => l.chords || l.items || []).filter(c => c.unsure);
   const strip = h('div', { class: 'strip', role: 'list', 'aria-label': 'Order of sections' });
   const body = h('div', { class: 'ebody' }), undoB = btn('Undo', () => step(past, future)), redoB = btn('Redo', () => step(future, past));
   const el = h('div', { class: 'editor', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Edit ${song.title}` },
-    h('div', { class: 'ehead' }, btn('Cancel', leave), h('div', { class: 't' }, h('h1', null, song.title), h('div', null, playing ? `Chords shown in ${pretty(playing)}` : '')), undoB, redoB, btn('More', more), btn('Save', save, { class: 'go' })),
-    strip, body);
+    h('div', { class: 'ehead' }, btn('Cancel', leave), h('div', { class: 't' }, h('h1', null, song.title), sub), openPages ? peekB : null, undoB, redoB, btn('More', more), btn('Save', save, { class: 'go' })),
+    strip, pane, body);
   // A resting palm shouldn't tap or drag while the Pencil is in use.
   el.addEventListener('pointerdown', e => {
     if (e.pointerType === 'pen') penAt = e.timeStamp;
@@ -60,7 +63,18 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
   layer.append(el);
   draw();
 
-  function close() { removeEventListener('keydown', keys); el.remove(); }
+  function close() { removeEventListener('keydown', keys); el.remove(); pages?.close(); pages = null; }
+  // The original page, above the chart, to check chords against.
+  async function peek() {
+    pane.hidden = !pane.hidden; peekB.setAttribute('aria-pressed', String(!pane.hidden));
+    // Side by side with the original, the chords have to be in the original's key.
+    playing = pane.hidden ? key || song.key : song.key; draw();
+    if (pane.hidden || pages) return;
+    try {
+      pages = await openPages();
+      for (let n = 1; n <= pages.pages; n++) { const c = await pages.draw(n, pane.clientWidth - 24, 4000); if (!el.isConnected) return; c.classList.add('inv'); pane.append(c); }
+    } catch { pane.replaceChildren(h('p', { class: 'empty' }, "The original PDF couldn't be opened.")); }
+  }
   function leave() { dirty() ? confirmSheet('Discard your changes?', 'The chart goes back to how it was.', 'Discard', close) : close(); }
   async function save() {
     try { await onSave(toLines(blocks)); } catch (e) { console.error(e); return toast("The chart couldn't be saved. Your changes are still here."); }
@@ -70,6 +84,7 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
   function step(from, to) { if (!from.length) return; to.push(JSON.stringify(blocks)); blocks = JSON.parse(from.pop()); draw(); }
   function more() {
     sheet('More', shut => [
+      flagged().length ? h('div', { class: 'btns', style: 'margin:0 0 16px;justify-content:flex-start' }, btn('Mark every chord as checked', () => { shut(); change(() => flagged().forEach(c => { delete c.unsure; })); })) : null,
       h('p', null, 'To fix lyrics, or type a whole chart, edit it as text. Anything you\'ve changed here is saved first.'),
       h('div', { class: 'btns' },
         song.original && fromPdf ? btn('Start over from the PDF', () => { shut(); confirmSheet('Start over from the PDF?', 'This replaces your arrangement with the chart as it was imported. You can still undo it before you save.', 'Start over', async () => {
@@ -83,6 +98,8 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
 
   function draw() {
     const top = body.scrollTop;
+    const n = flagged().length, inKey = playing ? `Chords shown in ${pretty(playing)}` : '';
+    sub.textContent = n ? `${n} ${n === 1 ? 'chord' : 'chords'} to check, underlined` : inKey; sub.classList.toggle('warn', !!n);
     undoB.disabled = !past.length; redoB.disabled = !future.length;
     strip.replaceChildren(...blocks.map((b, i) => {
       const c = h('button', { type: 'button', class: 'sec', role: 'listitem', 'aria-label': `${b.head?.text || 'Start'}. Drag to move, or use the arrow keys.`, onkeydown: e => {
@@ -128,8 +145,8 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
     return box;
   }
   function chordEl(l, c) {
-    const b = h('button', { type: 'button', class: 'ech' + (c.mark ? ' mark' : ''), 'aria-label': `${show(c.sym)}. Tap to change, drag to move.` }, c.mark ? c.sym : pretty(show(c.sym)));
-    const edit = () => pick(show(c.sym), sym => change(() => { c.sym = store(sym); delete c.mark; }), () => change(() => { l.chords.splice(l.chords.indexOf(c), 1); tidy(l); }));
+    const b = h('button', { type: 'button', class: 'ech' + (c.mark ? ' mark' : '') + (c.unsure ? ' unsure' : ''), 'aria-label': `${show(c.sym)}. Tap to change, drag to move.` }, c.mark ? c.sym : pretty(show(c.sym)));
+    const edit = () => pick(show(c.sym), sym => change(() => { c.sym = store(sym); delete c.mark; delete c.unsure; }), () => change(() => { l.chords.splice(l.chords.indexOf(c), 1); tidy(l); }), false, c.unsure && !c.mark ? () => change(() => { delete c.unsure; }) : null);
     b.addEventListener('keydown', e => {
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); change(() => { l.chords.splice(l.chords.indexOf(c), 1); tidy(l); }); }
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); }
@@ -141,8 +158,8 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
   function chordRowEl(l) {
     const row = h('div', { class: 'erow' });
     l.items.forEach((it, i) => {
-      const edit = () => pick(it.c ? show(it.c) : it.t, sym => change(() => { l.items[i] = sym === '|' ? { t: '|' } : { c: store(sym) }; }), () => change(() => l.items.splice(i, 1)), true);
-      const b = h('button', { type: 'button', class: 'item' + (it.c ? '' : ' mark'), 'aria-label': `${it.c ? show(it.c) : it.t}. Tap to change, drag to move.`, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); } } }, it.c ? pretty(show(it.c)) : it.t);
+      const edit = () => pick(it.c ? show(it.c) : it.t, sym => change(() => { l.items[i] = sym === '|' ? { t: '|' } : { c: store(sym) }; }), () => change(() => l.items.splice(i, 1)), true, it.unsure && it.c ? () => change(() => { delete it.unsure; }) : null);
+      const b = h('button', { type: 'button', class: 'item' + (it.c ? '' : ' mark') + (it.unsure ? ' unsure' : ''), 'aria-label': `${it.c ? show(it.c) : it.t}. Tap to change, drag to move.`, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); } } }, it.c ? pretty(show(it.c)) : it.t);
       dragOrder(b, row, '.item', edit, (from, to) => change(() => l.items.splice(to, 0, ...l.items.splice(from, 1))));
       row.append(b);
     });
@@ -271,7 +288,7 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
 
   /* ---------- Choosing a chord ---------- */
 
-  function pick(current, use, remove, inRow) {
+  function pick(current, use, remove, inRow, right) {
     const start = current && parseChord(current), key = parseKey(playing);
     const flats = key ? /b/.test(key.tonic) || ['F', 'D', 'G', 'C'].includes(key.tonic) && (key.minor || key.tonic === 'F') : false;
     const notes = flats ? ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] : ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -295,6 +312,7 @@ export function openEditor(song, { key, onSave, onWords, fromPdf }) {
       ]);
       grids(); typed();
       return [
+        right ? h('div', { class: 'banner' }, h('p', null, `The picture was hard to read here. Is ${pretty(current)} right?`), btn('Yes, it\'s right', () => { shut(); right(); }, { class: 'go' })) : null,
         key ? [h('p', { class: 'lab' }, `In ${pretty(playing)}, one tap`), h('div', { class: 'opts quick' }, numberBar(playing).map(b => { const c = b.chord.replace('°', 'dim'); return h('button', { type: 'button', onclick: () => done(c) }, h('i', null, pretty(b.num)), pretty(b.chord)); }), inRow ? btn('|', () => done('|'), { 'aria-label': 'Bar line' }) : null)] : null,
         area, custom,
         h('div', { class: 'btns' }, remove ? btn('Delete chord', () => { shut(); remove(); }, { class: 'danger left' }) : null, btn('Cancel', shut), ok),

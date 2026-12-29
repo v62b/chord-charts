@@ -15,12 +15,12 @@ const arr = v => Array.isArray(v) ? v : [];
 function cleanLine(l) {
   const note = str(l?.note), n = note ? { note } : {};
   if (l?.type === 'section') return { type: 'section', text: str(l.text), ...n };
-  if (l?.type === 'chords') return { type: 'chords', items: arr(l.items).map(i => i?.c ? { c: str(i.c, 40) } : { t: str(i?.t, 80) }), ...n };
+  if (l?.type === 'chords') return { type: 'chords', items: arr(l.items).map(i => i?.c ? { c: str(i.c, 40), ...(i.unsure ? { unsure: true } : {}) } : { t: str(i?.t, 80) }), ...n };
   if (l?.type === 'lyric') {
     let text = str(l.text, 1000), last = -1; const chords = [];
     for (const c of arr(l.chords)) {
       if (!Number.isInteger(c?.pos) || c.pos <= last || c.pos > 1000) continue;
-      last = c.pos; chords.push({ pos: c.pos, sym: str(c.sym, 40), ...(c.mark ? { mark: true } : {}) });
+      last = c.pos; chords.push({ pos: c.pos, sym: str(c.sym, 40), ...(c.mark ? { mark: true } : {}), ...(c.unsure ? { unsure: true } : {}) });
     }
     return { type: 'lyric', text: text.padEnd(last + 1), chords, ...n };
   }
@@ -30,7 +30,7 @@ function cleanLine(l) {
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, added: Number(s.added) || Date.now(),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, added: Number(s.added) || Date.now(),
 });
 export const cleanSet = s => ({
   id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
@@ -62,6 +62,7 @@ export async function deleteSong(id) {
 }
 export async function deleteSet(id) { await db.batch([['delete', 'sets', id]]); state.sets.delete(id); }
 
+export const unsureCount = s => s.lines.reduce((n, l) => n + (l.chords || l.items || []).filter(c => c.unsure).length, 0);
 export const noteCount = s => (s.topNote ? 1 : 0) + s.lines.filter(l => l.note).length;
 const same = l => l.type + '|' + (l.type === 'chords' ? chordsIn([l]).join(' ') : (l.text || '').replace(/\s+/g, ' ').trim().toLowerCase());
 // Moves notes onto a newer version of the same chart by matching the line they were written on. Unmatched notes go to the top.

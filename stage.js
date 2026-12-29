@@ -43,8 +43,8 @@ function applyLook() {
 
 /* ---------- Building a chart ---------- */
 
-function chordEl(sym, from, to, cls = 'ch') {
-  const el = h('span', { class: cls });
+function chordEl(sym, from, to, cls = 'ch', unsure) {
+  const el = h('span', { class: cls + (unsure ? ' unsure' : '') });
   const n = state.settings.numbers && toNumber(sym, from);
   if (!n) { el.textContent = pretty(transpose(sym, from, to)); return el; }
   const lead = /^m(?!aj)/.test(n.qual) ? 'm' : '', rest = n.qual.slice(lead.length);
@@ -59,7 +59,7 @@ function lineEl(l, i, from, to) {
   if (l.type === 'gap') return el;
   const body = h('div', { class: 'body' });
   if (l.type === 'section') body.textContent = l.text;
-  else if (l.type === 'chords') { body.classList.add('items'); for (const it of l.items) { body.append(it.c ? chordEl(it.c, from, to, 'c') : h('span', { class: 't' }, it.t), ' '); } }
+  else if (l.type === 'chords') { body.classList.add('items'); for (const it of l.items) { body.append(it.c ? chordEl(it.c, from, to, 'c', it.unsure) : h('span', { class: 't' }, it.t), ' '); } }
   else {
     if (l.chords.length) body.classList.add('has');
     const at = new Map(l.chords.map(c => [c.pos, c]));
@@ -68,7 +68,7 @@ function lineEl(l, i, from, to) {
       const word = h('span', { class: 'w' }); let s = null;
       for (let p = m.index; p < m.index + m[0].length; p++) {
         const c = at.get(p);
-        if (!s || c) { word.append(s = h('span', { class: 's' })); if (c) s.append(c.mark ? h('span', { class: 'ch mark' }, c.sym) : chordEl(c.sym, from, to)); s.append(document.createTextNode('')); }
+        if (!s || c) { word.append(s = h('span', { class: 's' })); if (c) s.append(c.mark ? h('span', { class: 'ch mark' }, c.sym) : chordEl(c.sym, from, to, 'ch', c.unsure)); s.append(document.createTextNode('')); }
         s.lastChild.data += l.text[p];
       }
       body.append(word);

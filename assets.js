@@ -1,5 +1,5 @@
 self.APP = {
- "version": "dfe5e0985b",
+ "version": "ce10ef52bd",
  "assets": [
   "./",
   "assets.js",
@@ -13,6 +13,8 @@ self.APP = {
   "icons/icon-512.png",
   "manifest.webmanifest",
   "music.js",
+  "ocr-fix.js",
+  "ocr.js",
   "parse.js",
   "pdf-read.js",
   "pdf.js",
@@ -25,6 +27,10 @@ self.APP = {
   "store.js",
   "style.css",
   "ui.js",
+  "vendor/ocr/core.js",
+  "vendor/ocr/eng.traineddata.gz",
+  "vendor/ocr/tesseract.js",
+  "vendor/ocr/worker.js",
   "vendor/pdf.js",
   "vendor/pdf.worker.js",
   "vendor/standard_fonts/FoxitDingbats.pfb",
