@@ -1,0 +1,107 @@
+// The player's songs, sets, and settings: held in memory, saved to IndexedDB on every change.
+import * as db from './db.js';
+import { chordsIn } from './parse.js';
+
+export const DEFAULTS = {
+  size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
+  next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
+  lastBackup: 0,
+};
+export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
+export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
+
+const str = (v, max = 500) => typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' ? String(v) : '';
+const arr = v => Array.isArray(v) ? v : [];
+function cleanLine(l) {
+  const note = str(l?.note), n = note ? { note } : {};
+  if (l?.type === 'section') return { type: 'section', text: str(l.text), ...n };
+  if (l?.type === 'chords') return { type: 'chords', items: arr(l.items).map(i => i?.c ? { c: str(i.c, 40) } : { t: str(i?.t, 80) }), ...n };
+  if (l?.type === 'lyric') {
+    let text = str(l.text, 1000), last = -1; const chords = [];
+    for (const c of arr(l.chords)) {
+      if (!Number.isInteger(c?.pos) || c.pos <= last || c.pos > 1000) continue;
+      last = c.pos; chords.push({ pos: c.pos, sym: str(c.sym, 40), ...(c.mark ? { mark: true } : {}) });
+    }
+    return { type: 'lyric', text: text.padEnd(last + 1), chords, ...n };
+  }
+  return { type: 'gap' };
+}
+// Everything that enters the library passes through here, including restored backups.
+export const cleanSong = s => ({
+  id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
+  playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, added: Number(s.added) || Date.now(),
+});
+export const cleanSet = s => ({
+  id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
+  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null })),
+});
+function cleanSettings(s) {
+  const out = { ...DEFAULTS };
+  for (const k in DEFAULTS) if (typeof s?.[k] === typeof DEFAULTS[k] && Array.isArray(s[k]) === Array.isArray(DEFAULTS[k])) out[k] = s[k];
+  return out;
+}
+
+export async function load() {
+  const [songs, sets, kv] = await Promise.all([db.all('songs'), db.all('sets'), db.get('kv', 'settings')]);
+  state.songs = new Map(songs.map(s => [s.id, cleanSong(s)]));
+  state.sets = new Map(sets.map(s => [s.id, cleanSet(s)]));
+  state.settings = cleanSettings(kv);
+}
+export const saveSong = s => { state.songs.set(s.id, s); return db.put('songs', s); };
+export const saveSet = s => { state.sets.set(s.id, s); return db.put('sets', s); };
+export const saveSettings = () => db.put('kv', { id: 'settings', ...state.settings });
+export const addSong = async (song, data) => {
+  await db.batch([['put', 'songs', song], ...(data ? [['put', 'files', { id: song.id, data }]] : [])]);
+  state.songs.set(song.id, song);
+};
+export async function deleteSong(id) {
+  const sets = [...state.sets.values()].filter(s => s.items.some(i => i.songId === id)).map(s => ({ ...s, items: s.items.filter(i => i.songId !== id) }));
+  await db.batch([['delete', 'songs', id], ['delete', 'files', id], ...sets.map(s => ['put', 'sets', s])]);
+  state.songs.delete(id); for (const s of sets) state.sets.set(s.id, s);
+}
+export async function deleteSet(id) { await db.batch([['delete', 'sets', id]]); state.sets.delete(id); }
+
+export const noteCount = s => (s.topNote ? 1 : 0) + s.lines.filter(l => l.note).length;
+const same = l => l.type + '|' + (l.type === 'chords' ? chordsIn([l]).join(' ') : (l.text || '').replace(/\s+/g, ' ').trim().toLowerCase());
+// Moves notes onto a newer version of the same chart by matching the line they were written on. Unmatched notes go to the top.
+export function carryNotes(from, to) {
+  const lost = [], used = new Set();
+  from.lines.forEach((l, at) => {
+    if (!l.note) return;
+    const hits = to.lines.map((t, i) => i).filter(i => !used.has(i) && same(to.lines[i]) === same(l));
+    if (!hits.length) return lost.push(l.note);
+    const best = hits.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a);
+    used.add(best); to.lines[best].note = l.note;
+  });
+  to.topNote = [from.topNote, ...lost].filter(Boolean).join('\n');
+}
+
+/* Backups */
+const b64 = buf => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([buf])); });
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+
+export async function makeBackup() {
+  const parts = [`{"app":"chord-charts","version":1,"made":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(state.settings)},"sets":${JSON.stringify([...state.sets.values()])},"songs":${JSON.stringify([...state.songs.values()])},"files":{`];
+  let first = true;
+  for (const id of await db.keys('files')) {
+    if (!state.songs.has(id)) continue;
+    const f = await db.get('files', id);
+    parts.push(`${first ? '' : ','}${JSON.stringify(id)}:"${await b64(f.data)}"`); first = false;
+  }
+  parts.push('}}');
+  const d = new Date(), two = n => String(n).padStart(2, '0');
+  return new File(parts, `Chord charts backup ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.json`, { type: 'application/json' });
+}
+export async function readBackup(file) {
+  let b; try { b = JSON.parse(await file.text()); } catch { throw new Error("That file isn't a chart backup."); }
+  if (b?.app !== 'chord-charts' || !Array.isArray(b.songs) || !Array.isArray(b.sets)) throw new Error("That file isn't a chart backup.");
+  if (b.version > 1) throw new Error('That backup came from a newer version of the app. Update the app first.');
+  return { songs: b.songs.map(cleanSong), sets: b.sets.map(cleanSet), files: b.files || {}, settings: cleanSettings(b.settings), made: b.made };
+}
+// Adds to what's here. A song or set that exists in both takes the backup's version.
+export async function restore(b) {
+  const files = b.songs.filter(s => typeof b.files[s.id] === 'string').map(s => ['put', 'files', { id: s.id, data: unb64(b.files[s.id]) }]);
+  await db.batch([...b.songs.map(s => ['put', 'songs', s]), ...b.sets.map(s => ['put', 'sets', s]), ...files, ['put', 'kv', { id: 'settings', ...b.settings }]]);
+  await load();
+}

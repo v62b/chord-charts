@@ -1,0 +1,305 @@
+// The live view: one chart at a time, turned by pedal, swipe, or tap.
+import { h, btn, sheet, toast, sheetOpen, seg } from './ui.js';
+import { state, saveSong, saveSet, saveSettings } from './store.js';
+import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KEYS, sameKey, pretty } from './music.js';
+import { openPdf } from './pdf.js';
+import * as db from './db.js';
+
+const root = document.getElementById('stage');
+let S = null; // { set, items: [{ id, songId, key }], i, page, pages, original, noting, locked, pdf, onClose, edit }
+let turnedAt = 0, wake = null, drawing = 0;
+
+const song = (i = S.i) => state.songs.get(S.items[i]?.songId);
+const curKey = (i = S.i) => { const it = S.items[i], s = song(i); return (it.key ?? (S.set ? null : s.playKey)) || s.key; };
+
+export const stageOpen = () => !!S;
+export async function openStage({ set, songId, index = 0, onClose, edit }) {
+  // Songs deleted since the set was made are skipped, so the numbering matches what's playable.
+  const items = set ? set.items.filter(i => state.songs.has(i.songId)) : [{ id: 'single', songId, key: null }];
+  if (!items.length) return toast('This set has no songs yet.');
+  S = { set, items, i: Math.min(index, items.length - 1), page: 0, pages: [], original: false, noting: false, locked: false, pdf: null, onClose, edit };
+  root.hidden = false;
+  keepAwake();
+  await show(0);
+}
+function closeStage() {
+  const done = S.onClose; dropPdf(); S = null; root.hidden = true; root.replaceChildren();
+  wake?.release().catch(() => {}); wake = null;
+  done?.();
+}
+async function keepAwake() {
+  if (!S || wake || document.visibilityState !== 'visible') return;
+  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); if (!S) { wake.release(); wake = null; } } catch { wake = null; }
+}
+document.addEventListener('visibilitychange', keepAwake);
+const dropPdf = () => { S.pdf?.close(); S.pdf = null; };
+
+function applyLook() {
+  const b = state.settings.bright / 100, v = Math.round(255 * b);
+  root.style.setProperty('--lyric', `${v}, ${v}, ${v}`);
+  root.style.setProperty('--soft', String(Math.min(1, 0.25 + b * 0.75)));
+  root.style.setProperty('--fs', state.settings.size + 'px');
+}
+
+/* ---------- Building a chart ---------- */
+
+function chordEl(sym, from, to, cls = 'ch') {
+  const el = h('span', { class: cls });
+  const n = state.settings.numbers && toNumber(sym, from);
+  if (!n) { el.textContent = pretty(transpose(sym, from, to)); return el; }
+  const lead = /^m(?!aj)/.test(n.qual) ? 'm' : '', rest = n.qual.slice(lead.length);
+  el.append(n.open + pretty(n.num) + lead);
+  if (rest) el.append(h('sup', null, pretty(rest)));
+  el.append((n.bass ? '/' + pretty(n.bass) : '') + n.close);
+  return el;
+}
+
+function lineEl(l, i, from, to) {
+  const el = h('div', { class: 'ln ' + l.type, 'data-i': i });
+  if (l.type === 'gap') return el;
+  const body = h('div', { class: 'body' });
+  if (l.type === 'section') body.textContent = l.text;
+  else if (l.type === 'chords') { body.classList.add('items'); for (const it of l.items) { body.append(it.c ? chordEl(it.c, from, to, 'c') : h('span', { class: 't' }, it.t), ' '); } }
+  else {
+    if (l.chords.length) body.classList.add('has');
+    const at = new Map(l.chords.map(c => [c.pos, c]));
+    // Lines may wrap between words but never inside one, so a chord can't leave its syllable.
+    for (const m of l.text.matchAll(/^\s+|\S+\s*/g)) {
+      const word = h('span', { class: 'w' }); let s = null;
+      for (let p = m.index; p < m.index + m[0].length; p++) {
+        const c = at.get(p);
+        if (!s || c) { word.append(s = h('span', { class: 's' })); if (c) s.append(c.mark ? h('span', { class: 'ch mark' }, c.sym) : chordEl(c.sym, from, to)); s.append(document.createTextNode('')); }
+        s.lastChild.data += l.text[p];
+      }
+      body.append(word);
+    }
+  }
+  el.append(body);
+  if (l.note) el.append(h('div', { class: 'nt' }, l.note));
+  return el;
+}
+
+// Chords float above their letters. Where two would touch, open just enough space between them.
+function spreadChords(box) {
+  const gap = state.settings.size * 0.22, fixes = [];
+  for (const line of box.querySelectorAll('.has')) {
+    let shift = 0, prev = null;
+    const chs = line.querySelectorAll('.ch');
+    chs.forEach((c, i) => {
+      const r = c.getBoundingClientRect();
+      if (prev && Math.abs(prev.top - r.top) < 3) {
+        const need = prev.right + shift + gap - (r.left + shift);
+        if (need > 0) { fixes.push([c.parentNode, 'marginLeft', need]); shift += need; }
+      } else shift = 0;
+      if (i === chs.length - 1) fixes.push([c.parentNode, 'minWidth', r.width]);
+      prev = r;
+    });
+  }
+  for (const [el, p, v] of fixes) el.style[p] = v + 'px';
+}
+
+function paginate(view) {
+  const s = song(), st = state.settings, W = view.clientWidth, H = view.clientHeight;
+  const narrow = matchMedia('(max-width: 700px)').matches, padX = narrow ? 16 : 32, gutter = 44, colH = H - 28;
+  const cols = st.columns === '2' ? 2 : st.columns === '1' ? 1 : W >= 1000 ? 2 : 1;
+  const colW = (W - padX * 2 - gutter * (cols - 1)) / cols;
+  const box = h('div', { class: 'measure', style: `width:${colW}px` }), to = curKey();
+  s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to)));
+  s.credits.forEach((c, i) => box.append(h('div', { class: 'ln credit', 'data-i': s.lines.length, style: i ? null : 'padding-top:14px' }, c)));
+  view.append(box);
+  spreadChords(box);
+  const els = [...box.children], hs = els.map(e => e.getBoundingClientRect().height);
+  box.remove();
+  const columns = [[]]; let used = 0;
+  const type = i => els[i]?.classList;
+  for (let i = 0; i < els.length; i++) {
+    if (type(i).contains('gap') && (!columns.at(-1).length || type(i + 1)?.contains('section'))) continue;
+    let need = hs[i], whole = need;
+    if (type(i).contains('section')) {
+      if (type(i + 1)) need += hs[i + 1];              // never strand a heading at the foot of a page
+      for (let j = i + 1; j < els.length && !type(j).contains('section') && !type(j).contains('gap'); j++) whole += hs[j];
+    }
+    const keepWhole = whole > hs[i] && used + whole > colH && whole <= colH && used > colH * 0.6;
+    if (columns.at(-1).length && (used + need > colH || keepWhole)) {
+      columns.push([]); used = 0;
+      if (type(i).contains('gap')) continue;
+    }
+    columns.at(-1).push(els[i]); used += hs[i];
+  }
+  const pages = [];
+  for (let i = 0; i < columns.length; i += cols) {
+    const el = h('div', { class: 'page' });
+    for (let c = 0; c < cols; c++) el.append(h('div', { class: 'col' }, columns[i + c] || []));
+    pages.push({ el, first: Number(columns[i][0]?.dataset.i ?? 0) });
+  }
+  return pages;
+}
+
+/* ---------- Drawing the screen ---------- */
+
+// at: a page number, 'last', or { line } to stay near a line after a key or size change
+async function show(at = S.page) {
+  const run = ++drawing;
+  await document.fonts.ready;
+  if (!S || run !== drawing) return;
+  applyLook();
+  const s = song(), st = state.settings, key = curKey(), it = S.items[S.i];
+  const original = S.original || !s.lines.length;
+  root.classList.toggle('locked', S.locked); root.classList.toggle('noting', S.noting && !original);
+  const facts = [S.set ? `Song ${S.i + 1} of ${S.items.length}` : null, s.tempo && `${s.tempo} bpm`, s.time, !sameKey(key, s.key) && s.key && `from ${pretty(s.key)}`].filter(Boolean).join('  ·  ');
+  const view = h('div', { class: 'view' });
+  const nextSong = song(S.i + 1);
+  const tools = S.locked ? { disabled: true } : {};
+  root.replaceChildren(
+    h('div', { class: 'shead' },
+      btn('‹', closeStage, { class: 'back', 'aria-label': 'Close chart', ...tools }),
+      h('div', { class: 't' }, h('h1', null, s.title), h('div', null, facts || s.artist || ' ')),
+      btn('−', () => shiftKey(-1), { class: 'step', 'aria-label': 'Down a half step', ...tools }),
+      btn(key ? 'Key of ' + pretty(key) : 'Set key', pickKey, { class: 'go', ...tools }),
+      btn('+', () => shiftKey(1), { class: 'step', 'aria-label': 'Up a half step', ...tools }),
+      btn('Numbers', () => { st.numbers = !st.numbers; saveSettings(); stay(); }, { 'aria-pressed': String(st.numbers), ...tools }),
+      btn('Notes', () => { S.noting = !S.noting; stay(); }, { 'aria-pressed': String(S.noting), ...tools }),
+      btn('⋯', more, { 'aria-label': 'More', ...tools })),
+    ...(st.bar && key ? [h('div', { class: 'nbar', 'aria-label': 'Number bar' }, numberBar(key).map(b => h('span', { class: b.extra ? 'extra' : null }, h('i', null, pretty(b.num)), pretty(b.chord))))] : []),
+    ...(S.noting ? [h('div', { class: 'hint' }, h('span', null, original ? 'Notes on an original page go at the top of the song.' : 'Tap a line to add a note.'), btn(s.topNote ? 'Edit song note' : 'Add song note', () => editNote(null)), btn('Done', () => { S.noting = false; stay(); }))] : []),
+    ...(s.topNote ? [h('div', { class: 'topnote', style: 'white-space:pre-line' }, s.topNote)] : []),
+    ...(original && s.lines.length && !sameKey(key, s.key) ? [h('div', { class: 'hint' }, h('span', null, `This is the original page, still in ${pretty(s.key)}. Your key of ${pretty(key)} shows on the chart.`))] : []),
+    view,
+    h('div', { class: 'sfoot' },
+      S.locked ? holdToUnlock() : btn('Lock', () => { S.locked = true; S.noting = false; stay(); }, { 'aria-label': 'Stage lock' }),
+      s.original && s.lines.length ? btn(original ? 'Back to chart' : 'Original', () => { S.original = !S.original; S.noting = false; show(0); }, { 'aria-pressed': String(original), ...tools }) : null,
+      h('span', { class: 'pg' }),
+      h('span', { class: 'next' }, S.set ? (nextSong ? ['Next: ', h('b', null, nextSong.title), curKey(S.i + 1) ? ` in ${pretty(curKey(S.i + 1))}` : ''] : 'Last song') : '')),
+  );
+  wireTouch(view);
+  if (original) {
+    if (!S.pdf) {
+      const f = await db.get('files', s.id).catch(() => null);
+      if (!S || run !== drawing) return;
+      try { if (!f) throw 0; const pdf = await openPdf(f.data); if (!S || run !== drawing) return pdf.close(); S.pdf = pdf; }
+      catch { if (S && run === drawing) { S.pages = [{ el: h('div', { class: 'page pdf' }, h('p', { class: 'empty' }, "This song's original PDF can't be opened. Import it again from the Import tab.")), first: 0 }]; place(0); } return; }
+    }
+    S.pages = Array.from({ length: S.pdf.pages }, (_, i) => ({ el: h('div', { class: 'page pdf' }), first: 0, n: i + 1 }));
+  } else S.pages = paginate(view);
+  place(at === 'last' ? S.pages.length - 1 : typeof at === 'object' ? Math.max(0, S.pages.findLastIndex(p => p.first <= at.line)) : Math.min(at, S.pages.length - 1));
+}
+const stay = () => show(S.original || !song().lines.length ? S.page : { line: S.pages[S.page]?.first ?? 0 });
+
+function place(n) {
+  S.page = n;
+  const view = root.querySelector('.view'), p = S.pages[n];
+  view.replaceChildren(p.el);
+  root.querySelector('.pg').textContent = S.pages.length > 1 ? `Page ${n + 1} of ${S.pages.length}` : '';
+  if (p.n) { drawPage(p, view); if (S.pages[n + 1]) drawPage(S.pages[n + 1], view); }
+}
+async function drawPage(p, view) {
+  if (p.el.childElementCount || p.busy) return;
+  p.busy = true;
+  try { const c = await S.pdf.draw(p.n, view.clientWidth - 16, view.clientHeight - 16); if (state.settings.invert) c.classList.add('inv'); p.el.replaceChildren(c); } catch { p.busy = false; }
+}
+
+export function turn(by) {
+  if (!S || sheetOpen()) return;
+  const now = performance.now();
+  if (now - turnedAt < 180) return;   // worn pedal switches can fire twice
+  turnedAt = now;
+  const n = S.page + by;
+  if (n >= 0 && n < S.pages.length) return place(n);
+  if (!song(S.i + by) || !S.items[S.i + by]) return;
+  dropPdf(); S.i += by; S.original = false; S.noting = false;
+  if (S.set) { S.set.last = S.items[S.i].id; saveSet(S.set).catch(() => {}); }
+  show(by > 0 ? 0 : 'last');
+}
+
+/* ---------- Keys, notes, options ---------- */
+
+async function setKey(k) {
+  const s = song(), it = S.items[S.i];
+  try {
+    if (!s.key) { s.key = k; await saveSong(s); }
+    else if (S.set) { it.key = sameKey(k, s.key) ? null : k; await saveSet(S.set); }
+    else { s.playKey = sameKey(k, s.key) ? null : k; await saveSong(s); }
+  } catch { toast("The key changed here, but it couldn't be saved."); }
+  stay();
+}
+function shiftKey(by) { const k = curKey(); k ? setKey(stepKey(k, by)) : pickKey(); }
+export function keySheet(title, current, original, pick) {
+  const minor = parseKey(current || original)?.minor;
+  sheet(title, close => {
+    const grid = h('div', { class: 'keys' });
+    const fill = m => grid.replaceChildren(...(m ? MINOR_KEYS : MAJOR_KEYS).map(k => btn(pretty(k), () => { close(); pick(k); }, { class: sameKey(k, current) ? 'on' : null })));
+    fill(minor);
+    return [original ? h('p', null, `The chart is written in ${pretty(original)}.`) : [h('p', null, 'What key is this chart written in?'), h('div', { style: 'margin-bottom:14px' }, seg([[false, 'Major'], [true, 'Minor']], !!minor, fill))], grid,
+      h('div', { class: 'btns' }, original && !sameKey(original, current) ? btn(`Back to ${pretty(original)}`, () => { close(); pick(original); }, { class: 'left' }) : null, btn('Cancel', close))];
+  });
+}
+const pickKey = () => keySheet(song().key ? 'Play it in' : 'Set the key', curKey(), song().key, setKey);
+
+function editNote(i) {
+  const s = song(), old = i == null ? s.topNote : s.lines[i].note || '';
+  sheet(i == null ? 'Note for the whole song' : 'Note for this line', close => {
+    const input = h(i == null ? 'textarea' : 'input', { value: old, maxlength: 500, autofocus: true, placeholder: 'light, roots only', 'aria-label': 'Note', autocomplete: 'off', enterkeyhint: 'done', style: i == null ? 'min-height:120px' : null });
+    const save = async v => {
+      close();
+      if (i == null) s.topNote = v; else if (v) s.lines[i].note = v; else delete s.lines[i].note;
+      try { await saveSong(s); } catch { toast("That note couldn't be saved. Your iPad's storage may be full."); }
+      stay();
+    };
+    if (i != null) input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(input.value.trim()); } });
+    return [input, h('div', { class: 'btns' }, old ? btn('Delete note', () => save(''), { class: 'danger left' }) : null, btn('Cancel', close), btn('Save', () => save(input.value.trim()), { class: 'go' }))];
+  });
+}
+
+export function lookControls(changed) {
+  const st = state.settings, set = (k, v) => { st[k] = v; saveSettings().catch(() => {}); changed(); };
+  const size = h('b', null, String(st.size)), bump = d => { set('size', Math.max(14, Math.min(48, st.size + d))); size.textContent = String(st.size); };
+  return [
+    h('div', { class: 'set-line' }, h('span', null, 'Text size'), h('div', { class: 'btns', style: 'margin:0' }, btn('A−', () => bump(-1), { 'aria-label': 'Smaller' }), size, btn('A+', () => bump(1), { 'aria-label': 'Larger' }))),
+    h('div', { class: 'set-line' }, h('span', null, 'Brightness'), h('input', { type: 'range', min: 25, max: 100, step: 5, value: st.bright, 'aria-label': 'Brightness', oninput: e => { st.bright = Number(e.target.value); applyLook(); }, onchange: () => saveSettings().catch(() => {}) })),
+    h('div', { class: 'set-line' }, h('span', null, 'Columns'), seg([['auto', 'Auto'], ['1', '1'], ['2', '2']], st.columns, v => set('columns', v))),
+    h('div', { class: 'set-line' }, h('span', null, 'Number bar'), seg([[true, 'Show'], [false, 'Hide']], st.bar, v => set('bar', v))),
+    h('div', { class: 'set-line' }, h('span', null, 'Original pages'), seg([[true, 'Dark'], [false, 'White']], st.invert, v => set('invert', v))),
+  ];
+}
+function more() {
+  sheet('Stage look', close => [lookControls(stay), h('div', { class: 'btns' },
+    btn('Edit chart', () => { close(); S.edit(song(), () => { if (!S) return; if (song()) stay(); else closeStage(); }); }, { class: 'left' }), btn('Done', close, { class: 'go' }))]);
+}
+
+function holdToUnlock() {
+  let t; const b = btn('Locked. Hold to unlock', null, { 'aria-pressed': 'true' });
+  const stop = () => clearTimeout(t);
+  b.addEventListener('pointerdown', () => { t = setTimeout(() => { S.locked = false; stay(); }, 700); });
+  for (const e of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(e, stop);
+  return b;
+}
+
+/* ---------- Turning pages ---------- */
+
+function wireTouch(view) {
+  let start = null;
+  view.addEventListener('pointerdown', e => { if (e.isPrimary) start = { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId }; });
+  view.addEventListener('pointercancel', () => { start = null; });
+  view.addEventListener('pointerup', e => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y, held = e.timeStamp - start.t; start = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) return turn(dx < 0 ? 1 : -1);
+    if (Math.hypot(dx, dy) > 12 || held > 600) return;
+    if (S.noting) { const ln = document.elementFromPoint(e.clientX, e.clientY)?.closest('.ln[data-i]:not(.credit):not(.gap)'); if (ln) setTimeout(() => editNote(Number(ln.dataset.i))); return; }
+    if (S.locked) return;             // with the lock on, only a swipe or the pedal turns pages
+    const x = (e.clientX - view.getBoundingClientRect().left) / view.clientWidth;
+    if (x > 0.7) turn(1); else if (x < 0.3) turn(-1);
+  });
+}
+addEventListener('keydown', e => {
+  if (!S || sheetOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  const by = state.settings.next.includes(e.key) ? 1 : state.settings.prev.includes(e.key) ? -1 : 0;
+  if (!by) return;
+  e.preventDefault();
+  document.activeElement?.blur?.();
+  if (!e.repeat) turn(by);
+});
+// A focused button would also "click" when a pedal sends Space, so give focus back after every tap.
+root.addEventListener('click', () => { if (!sheetOpen()) document.activeElement?.blur?.(); });
+let resizing;
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (S) { stay(); } }, 150); });

@@ -1,0 +1,336 @@
+import { h, btn, sheet, toast, confirmSheet } from './ui.js';
+import * as store from './store.js';
+import { state, saveSong, saveSet, saveSettings, uid, noteCount } from './store.js';
+import * as db from './db.js';
+import { parsePdf } from './pdf.js';
+import { parseText, toText } from './parse.js';
+import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
+import { openStage, stageOpen, keySheet, lookControls } from './stage.js';
+
+const root = document.getElementById('app');
+const APP = self.APP;
+const isHome = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isApple = /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let tab = 'sets', openSet = null, editing = false, query = '', imports = [], importing = '', newVersion = null, persisted = false, backup = null;
+
+const songs = () => [...state.songs.values()].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+const fail = what => e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : what); };
+const go = (t, extra) => { tab = t; openSet = null; editing = false; extra?.(); render(); };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const niceDate = d => d ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric' }) : '';
+
+/* ---------- Offline check: looks at what is really saved, not at what should be ---------- */
+
+async function appSaved() {
+  try {
+    if (!navigator.serviceWorker?.controller) return false;
+    // While an update is waiting, the running copy is the older cache, so accept any cache that is complete.
+    for (const name of await caches.keys()) {
+      if (!name.startsWith('charts-')) continue;
+      const c = await caches.open(name);
+      const hits = await Promise.all(APP.assets.map(a => c.match(a)));
+      if (hits.every(Boolean)) return true;
+    }
+  } catch { /* storage blocked */ }
+  return false;
+}
+async function checkSet(set) {
+  const [saved, songKeys, fileKeys] = await Promise.all([appSaved(), db.keys('songs'), db.keys('files')]);
+  const have = new Set(songKeys), files = new Set(fileKeys);
+  const missing = set.items.filter(i => { const s = state.songs.get(i.songId); return !s || !have.has(s.id) || (s.original && !files.has(s.id)) || (!s.lines.length && !files.has(s.id)); });
+  if (missing.length) return ['bad', `Not ready. ${missing.map(i => state.songs.get(i.songId)?.title || 'A deleted song').join(', ')} can't be opened offline.`];
+  if (!saved) return ['', 'The app is still saving itself to this iPad. Stay on Wi-Fi for a moment, then close and reopen it.'];
+  if (!set.items.length) return ['', 'Add songs to get this set ready.'];
+  return ['ok', `✓ Ready for offline. ${set.items.length === 1 ? 'The chart is' : `All ${set.items.length} charts are`} on this iPad.`];
+}
+
+/* ---------- Screens ---------- */
+
+function render() {
+  if (stageOpen()) return;
+  const keep = root.querySelector('.screen')?.scrollTop || 0, was = root.dataset.at, at = tab + (openSet || '');
+  const body = tab === 'sets' ? (state.sets.get(openSet) ? setScreen(state.sets.get(openSet)) : setsScreen()) : tab === 'library' ? libraryScreen() : tab === 'import' ? importScreen() : settingsScreen();
+  const screen = h('main', { class: 'screen' }, banners(), body);
+  root.replaceChildren(screen, h('nav', { class: 'tabs' }, [['sets', 'Set lists'], ['library', 'Library'], ['import', 'Import'], ['settings', 'Settings']].map(([t, label]) => btn(label, () => go(t), { 'aria-current': t === tab ? 'page' : null }))));
+  root.dataset.at = at;
+  if (was === at) screen.scrollTop = keep;
+}
+function banners() {
+  const out = [];
+  if (newVersion) out.push(h('div', { class: 'banner' }, h('p', null, 'A new version of the app is ready.'), btn('Update now', () => { newVersion.postMessage('use-new-version'); }, { class: 'go' })));
+  if (isApple && !isHome) out.push(h('div', { class: 'banner' }, h('p', null, h('b', null, 'Put this on your Home Screen before you add charts. '), 'Tap the Share button in Safari, then Add to Home Screen, and open it from the new icon. Charts added here in Safari stay in Safari.')));
+  return out;
+}
+
+function setsScreen() {
+  const sets = [...state.sets.values()].sort((a, b) => (b.date || '9999').localeCompare(a.date || '9999') || a.name.localeCompare(b.name));
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Set lists')), btn('New set', () => setDetails(null), { class: 'go' })),
+    sets.length ? h('div', { class: 'list' }, sets.map(s => h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => { openSet = s.id; editing = false; render(); } }, h('b', null, s.name), h('span', { class: 'sub' }, [niceDate(s.date), plural(s.items.length, 'song')].filter(Boolean).join(' · '))))))
+      : h('div', { class: 'empty' }, state.songs.size ? 'No set lists yet. Make one for your next service.' : 'Nothing here yet. Import your chart PDFs, or load five sample hymns to try the app first.',
+        h('div', null, state.songs.size ? null : [btn('Import charts', () => go('import'), { class: 'go' }), btn('Load sample hymns', loadSamples)])),
+  ];
+}
+
+function setScreen(set) {
+  const status = h('p', { class: 'status' }, 'Checking what is saved…');
+  checkSet(set).then(([c, t]) => { status.className = 'status ' + c; status.textContent = t; }, () => { status.textContent = "Couldn't check what is saved on this iPad."; });
+  const list = h('div', { class: 'list' }, set.items.map((it, i) => {
+    const s = state.songs.get(it.songId);
+    if (!s) return null;
+    const key = it.key || s.key;
+    const info = [s.tempo && `${s.tempo} bpm`, noteCount(s) && plural(noteCount(s), 'note'), it.key && s.key && !sameKey(it.key, s.key) && `key changed from ${pretty(s.key)}`].filter(Boolean).join(' · ');
+    const row = h('div', { class: 'row' + (set.last === it.id && !editing ? ' last' : '') },
+      h('span', { class: 'n' }, String(i + 1)),
+      h('button', { class: 'main', onclick: () => play(set, i) }, h('b', null, s.title), h('span', { class: 'sub' }, info || s.artist)),
+      btn(key ? pretty(key) : 'Key', () => keySheet(s.key ? 'Play it in' : 'Set the key', key, s.key, async k => { try { if (s.key) { it.key = sameKey(k, s.key) ? null : k; await saveSet(set); } else { s.key = k; await saveSong(s); } } catch (e) { fail("That key couldn't be saved.")(e); } render(); }), { class: 'chip', 'aria-label': `Key of ${key || 'not set'}, change` }),
+      editing ? [btn('Remove', () => { set.items = set.items.filter(x => x !== it); saveSet(set).catch(fail("That change couldn't be saved.")); render(); }, { class: 'quiet danger' }), h('button', { type: 'button', class: 'handle', 'aria-label': `Move ${s.title}. Drag, or use the up and down arrow keys.`, onpointerdown: e => drag(e, row, list, set), onkeydown: e => { const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (by) { e.preventDefault(); move(set, set.items.indexOf(it), set.items.indexOf(it) + by); render(); root.querySelectorAll('.handle')[set.items.indexOf(it)]?.focus(); } } }, '≡')] : null);
+    row.item = it;
+    return row;
+  }));
+  return [
+    btn('‹ Set lists', () => { openSet = null; render(); }, { class: 'quiet', style: 'margin:0 0 6px -10px;display:block' }),
+    h('div', { class: 'top' }, h('div', null, h('h1', null, set.name), h('div', { class: 'sub' }, [niceDate(set.date), plural(set.items.length, 'song')].filter(Boolean).join(' · '))),
+      btn(editing ? 'Done' : 'Edit', () => { editing = !editing; render(); }), editing ? btn('Details', () => setDetails(set)) : btn('Start set', () => play(set, 0), { class: 'go', disabled: !set.items.length })),
+    status, list,
+    h('div', { class: 'btns', style: 'margin-top:20px' }, btn('Add songs', () => addSongs(set), { class: set.items.length ? null : 'go' })),
+  ];
+}
+function play(set, index) {
+  const items = set.items.filter(i => state.songs.has(i.songId)), it = items[index] || items[0];
+  if (it) { set.last = it.id; saveSet(set).catch(() => {}); }
+  openStage({ set, index, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened."));
+}
+function move(set, from, to) {
+  if (to < 0 || to >= set.items.length || from === to) return;
+  set.items.splice(to, 0, ...set.items.splice(from, 1));
+  saveSet(set).catch(fail("The new order couldn't be saved."));
+}
+function drag(e, row, list, set) {
+  e.preventDefault();
+  const handle = e.currentTarget; let y0 = e.clientY;
+  handle.setPointerCapture(e.pointerId); row.classList.add('drag');
+  const onMove = ev => {
+    const dy = ev.clientY - y0, up = row.previousElementSibling, down = row.nextElementSibling;
+    row.style.transform = `translateY(${dy}px)`;
+    // The row trades places with a neighbour once it's more than halfway across it.
+    if (up && dy < -up.offsetHeight / 2) { y0 -= up.offsetHeight; up.before(row); } else if (down && dy > down.offsetHeight / 2) { y0 += down.offsetHeight; down.after(row); } else return;
+    row.style.transform = `translateY(${ev.clientY - y0}px)`;
+    if (!handle.hasPointerCapture(ev.pointerId)) try { handle.setPointerCapture(ev.pointerId); } catch { /* pointer already lifted */ }
+  };
+  const end = () => {
+    removeEventListener('pointermove', onMove); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    set.items = [...list.children].map(r => r.item); saveSet(set).catch(fail("The new order couldn't be saved.")); render();
+  };
+  addEventListener('pointermove', onMove); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+}
+function setDetails(set) {
+  sheet(set ? 'Set details' : 'New set', close => {
+    const name = h('input', { value: set?.name || '', placeholder: 'Sunday morning', maxlength: 100, autocomplete: 'off', autofocus: !set }), date = h('input', { type: 'date', value: set?.date || '' });
+    const save = async () => {
+      const s = set || { id: uid(), items: [], last: '' };
+      s.name = name.value.trim() || 'Set list'; s.date = date.value;
+      try { await saveSet(s); } catch (e) { return fail("The set couldn't be saved.")(e); }
+      close(); tab = 'sets'; openSet = s.id; render(); if (!set && state.songs.size) addSongs(s);
+    };
+    return [h('label', null, 'Name', name), h('label', null, 'Date (optional)', date), h('div', { class: 'btns' },
+      set ? btn('Delete set', () => confirmSheet(`Delete ${set.name}?`, 'The charts stay in your library.', 'Delete set', async () => { close(); await store.deleteSet(set.id).catch(fail("The set couldn't be deleted.")); openSet = null; render(); }), { class: 'danger left' }) : null,
+      btn('Cancel', close), btn('Save', save, { class: 'go' }))];
+  });
+}
+function addSongs(set) {
+  sheet('Add songs', close => {
+    const chosen = [], list = h('div', { class: 'pick' }), done = btn('Add', async () => { set.items.push(...chosen.map(id => ({ id: uid(), songId: id, key: null }))); close(); await saveSet(set).catch(fail("Those songs couldn't be saved to the set.")); render(); }, { class: 'go', disabled: true });
+    const fill = q => list.replaceChildren(...songs().filter(s => match(s, q)).map(s => {
+      const n = h('span', { class: 'n' }, chosen.includes(s.id) ? String(chosen.indexOf(s.id) + 1) : '');
+      return h('button', { class: 'row', type: 'button', 'aria-pressed': String(chosen.includes(s.id)), onclick: () => { const at = chosen.indexOf(s.id); at < 0 ? chosen.push(s.id) : chosen.splice(at, 1); done.disabled = !chosen.length; done.textContent = chosen.length ? `Add ${plural(chosen.length, 'song')}` : 'Add'; const top = list.scrollTop; fill(search.value); list.scrollTop = top; } }, n, h('b', null, s.title), h('span', { class: 'sub' }, pretty(s.key)));
+    }));
+    const search = h('input', { type: 'search', class: 'search', placeholder: 'Search your library', 'aria-label': 'Search your library', oninput: () => fill(search.value) });
+    fill('');
+    return [state.songs.size ? h('p', null, 'Tap songs in the order you play them.') : h('p', null, 'Your library is empty. Import some charts first.'), search, list, h('div', { class: 'btns' }, btn('Cancel', close), done)];
+  });
+}
+
+const match = (s, q) => { const t = (s.title + ' ' + s.artist).toLowerCase(); return q.toLowerCase().split(/\s+/).every(w => t.includes(w)); };
+function libraryScreen() {
+  const list = h('div', { class: 'list' });
+  const fill = () => {
+    const found = songs().filter(s => match(s, query));
+    list.replaceChildren(...(found.length ? found.map(s => h('div', { class: 'row' },
+      h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub' }, [s.artist, s.tempo && `${s.tempo} bpm`, noteCount(s) && plural(noteCount(s), 'note'), !s.lines.length && 'original pages only'].filter(Boolean).join(' · '))),
+      h('span', { class: 'sub', style: 'font-size:21px;font-weight:600;color:#cbbdff' }, pretty(s.playKey || s.key)), btn('Edit', () => editSong(s), { class: 'quiet' })))
+      : [h('div', { class: 'empty' }, state.songs.size ? 'No songs match that search.' : ['Your library is empty.', h('div', null, btn('Import charts', () => go('import'), { class: 'go' }), btn('Load sample hymns', loadSamples))])]));
+  };
+  fill();
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Library'), h('div', { class: 'sub' }, plural(state.songs.size, 'song'))), btn('Import', () => go('import'), { class: 'go' })),
+    state.songs.size ? h('input', { type: 'search', class: 'search', placeholder: 'Search title or writer', 'aria-label': 'Search your library', value: query, oninput: e => { query = e.target.value; fill(); } }) : null, list,
+  ];
+}
+
+const keySelect = v => h('select', null, h('option', { value: '' }, 'Not set'), [...MAJOR_KEYS, ...MINOR_KEYS].map(k => h('option', { value: k, selected: sameKey(k, v) }, pretty(k))));
+function editSong(s) {
+  sheet('Song details', close => {
+    const f = { title: h('input', { value: s.title, maxlength: 200 }), artist: h('input', { value: s.artist, maxlength: 200 }), key: keySelect(s.key), tempo: h('input', { value: s.tempo, inputmode: 'numeric', maxlength: 4 }), time: h('input', { value: s.time, maxlength: 6, placeholder: '4/4' }) };
+    return [h('label', null, 'Title', f.title), h('label', null, 'Writer or artist', f.artist), h('label', null, 'Key the chart is written in', f.key), h('label', null, 'Tempo (bpm)', f.tempo), h('label', null, 'Time signature', f.time),
+      h('div', { class: 'btns' },
+        btn('Delete song', () => confirmSheet(`Delete ${s.title}?`, 'This removes the chart, its PDF, and its notes from this iPad, and takes it out of your set lists.', 'Delete song', async () => { close(); await store.deleteSong(s.id).catch(fail("The song couldn't be deleted.")); render(); }), { class: 'danger left' }),
+        btn('Edit chart', () => { close(); editChart(s, render); }), btn('Cancel', close),
+        btn('Save', async () => { s.title = f.title.value.trim() || 'Untitled'; s.artist = f.artist.value.trim(); if (!sameKey(f.key.value, s.key)) { s.key = f.key.value; s.keyFound = true; } s.tempo = f.tempo.value.trim(); s.time = f.time.value.trim(); await saveSong(s).catch(fail("Those details couldn't be saved.")); close(); render(); }, { class: 'go' }))];
+  });
+}
+function editChart(s, done) {
+  sheet(`Edit ${s.title}`, close => {
+    const start = toText(s.lines), t = h('textarea', { value: start, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'Chart text' });
+    return [h('p', null, `Put each chord in brackets right before its syllable, like A[G]mazing [C]grace. Write chords in ${s.key ? pretty(s.key) : 'the original key'}. A line such as Verse 1 or Chorus becomes a heading.`), t,
+      h('div', { class: 'btns' }, btn('Cancel', () => { if (t.value === start) close(); else confirmSheet('Discard your changes?', 'The chart goes back to how it was.', 'Discard', close); }), btn('Save chart', async () => {
+        const next = { ...s, lines: parseText(t.value).lines, topNote: '' };
+        store.carryNotes(s, next); Object.assign(s, next);
+        try { await saveSong(s); } catch (e) { return fail("The chart couldn't be saved.")(e); }
+        close(); done?.();
+      }, { class: 'go' }))];
+  }, { big: true });
+}
+
+/* ---------- Import ---------- */
+
+function importScreen() {
+  const file = h('input', { type: 'file', accept: '.pdf,application/pdf', multiple: true, hidden: true, onchange: e => { const fs = [...e.target.files]; e.target.value = ''; importFiles(fs); } });
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Import')), file, btn('Choose PDFs', () => file.click(), { class: 'go', disabled: !!importing })),
+    h('p', { class: 'status' }, importing || 'Pick one or more chart PDFs from Files. They stay on this iPad and are never uploaded.'),
+    imports.length ? h('div', { class: 'list' }, imports.map(r => {
+      const s = state.songs.get(r.id);
+      if (!s) return r.error ? h('div', { class: 'row' }, h('div', { class: 'main' }, h('b', null, r.name), h('span', { class: 'sub', style: 'color:var(--bad)' }, r.error))) : null;
+      const old = r.dup && state.songs.get(r.dup);
+      const note = !s.lines.length ? 'This PDF is a picture of a page, so its key can\'t be changed. You can still view it, turn pages, and use the number bar.' : !r.chords ? 'No chords found. Check the chart before you rely on it.' : `${plural(r.chords, 'chord')} read. ${s.keyFound ? `Key of ${pretty(s.key)}, from the chart.` : `The chart doesn't say its key. My best guess is ${pretty(s.key)}, so please check it.`}`;
+      return h('div', { class: 'row' }, h('button', { class: 'main', onclick: () => openStage({ songId: s.id, onClose: render, edit: editChart }).catch(fail("That chart couldn't be opened.")) }, h('b', null, s.title), h('span', { class: 'sub', style: s.keyFound && r.chords ? null : 'color:var(--note)' }, note, old ? ' You already have a song with this title.' : '')),
+        old ? btn('Replace old one', () => replaceSong(old, s, r)) : null, btn('Edit', () => editSong(s), { class: 'quiet' }));
+    })) : null,
+    state.songs.size ? null : h('div', { class: 'group', style: 'margin-top:24px' }, h('h2', null, 'Just trying it out?'), h('p', null, 'Load five public-domain hymns and a sample set list. You can delete them later.'), btn('Load sample hymns', loadSamples, { disabled: !!importing })),
+  ];
+}
+async function importOne(name, data, extra) {
+  const p = await parsePdf(data);
+  const title = p.title || name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ');
+  // A page of plain text with no chords isn't a chart we can redraw, so show its original pages.
+  const usable = p.hasText && p.chordCount > 0;
+  const song = store.cleanSong({ ...p, id: uid(), title, lines: usable ? p.lines : [], original: true, added: Date.now(), ...extra });
+  const dup = songs().find(s => s.title.toLowerCase() === song.title.toLowerCase());
+  await store.addSong(song, data);
+  return { id: song.id, name, chords: p.chordCount, dup: dup?.id };
+}
+async function importFiles(files) {
+  if (!files.length || importing) return;
+  imports = [];
+  for (const [i, f] of files.entries()) {
+    importing = `Reading ${i + 1} of ${files.length}: ${f.name}`; if (tab === 'import') render();
+    try { imports.push(await importOne(f.name, await f.arrayBuffer())); }
+    catch (e) { console.error(e); imports.push({ name: f.name, error: e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : e?.name === 'QuotaExceededError' ? 'This iPad is out of storage space.' : "This file couldn't be read as a PDF." }); }
+  }
+  importing = ''; keepStorage(); render();
+}
+async function replaceSong(old, fresh, r) {
+  const next = { ...fresh, id: old.id, playKey: old.playKey, added: old.added, topNote: '' };
+  store.carryNotes(old, next);
+  try {
+    const f = await db.get('files', fresh.id);
+    await store.addSong(next, f?.data);
+    // The new copy may already be in a set, so point those entries at the song that stays.
+    for (const set of state.sets.values()) if (set.items.some(i => i.songId === fresh.id)) { for (const i of set.items) if (i.songId === fresh.id) i.songId = old.id; await saveSet(set); }
+    await store.deleteSong(fresh.id);
+    r.id = old.id; r.dup = null; toast('Replaced. Your notes and set lists are kept.');
+  } catch (e) { fail("The old chart couldn't be replaced.")(e); }
+  render();
+}
+async function loadSamples() {
+  if (importing) return;
+  importing = 'Loading the sample hymns…'; render();
+  try {
+    const ids = [];
+    for (const n of ['holy-holy-holy', 'amazing-grace', 'come-thou-fount', 'it-is-well', 'doxology']) {
+      const r = await fetch(`samples/${n}.pdf`); if (!r.ok) throw new Error('sample missing');
+      ids.push((await importOne(n, await r.arrayBuffer(), { sample: true })).id);
+    }
+    const s = { id: uid(), name: 'Sample set', date: '', last: '', items: ids.map(id => ({ id: uid(), songId: id, key: null })) };
+    await saveSet(s); tab = 'sets'; openSet = s.id;
+  } catch (e) { fail("The samples couldn't be loaded. Check your connection and try again.")(e); }
+  importing = ''; keepStorage(); render();
+}
+
+/* ---------- Settings ---------- */
+
+function settingsScreen() {
+  const st = state.settings, app = h('p', null, 'Checking…');
+  appSaved().then(ok => { app.className = ok ? 'ok' : ''; app.textContent = ok ? '✓ The app is saved on this iPad and opens without internet.' : 'The app is not fully saved yet. Stay on Wi-Fi for a moment, then close and reopen it.'; });
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) pickRestore(f); } });
+  const names = { ' ': 'Space', ArrowRight: 'Right arrow', ArrowLeft: 'Left arrow', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', PageDown: 'Page down', PageUp: 'Page up' };
+  const list = ks => ks.map(k => names[k] || k).join(', ');
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Settings'))),
+    h('section', { class: 'group' }, h('h2', null, 'Stage look'), lookControls(() => {})),
+    h('section', { class: 'group' }, h('h2', null, 'Foot pedal'), h('p', null, 'Pair the pedal in the iPad\'s Bluetooth settings first. If it doesn\'t turn pages, teach the app its buttons here.'),
+      h('div', { class: 'set-line' }, h('span', null, 'Next page'), h('span', { class: 'sub' }, list(st.next)), btn('Teach', () => teach('next'))),
+      h('div', { class: 'set-line' }, h('span', null, 'Page back'), h('span', { class: 'sub' }, list(st.prev)), btn('Teach', () => teach('prev')))),
+    h('section', { class: 'group' }, h('h2', null, 'Backup'), h('p', null, 'One file with every chart, PDF, note, and set list. Save it to Files after each big change. Deleting the app from your Home Screen erases everything in it, and a backup is how you get it back.'),
+      h('p', { class: st.lastBackup ? '' : 'bad' }, st.lastBackup ? `Last backup: ${new Date(st.lastBackup).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup made yet.'),
+      h('div', { class: 'btns' }, backup ? btn('Save the backup file', shareBackup, { class: 'go' }) : btn('Make a backup', prepareBackup, { class: 'go', disabled: !state.songs.size }), btn('Restore from a backup', () => file.click()), file)),
+    h('section', { class: 'group' }, h('h2', null, 'Offline'), app, h('p', null, persisted ? 'This iPad has agreed to protect the app\'s storage from automatic cleanup.' : 'This iPad hasn\'t promised to protect the app\'s storage from automatic cleanup, so keep a recent backup.')),
+    h('section', { class: 'group' }, h('h2', null, 'About'), h('p', null, `Alpha version ${APP?.version || 'unknown'}. Uses PDF.js (Apache 2.0) and the Inter typeface (SIL Open Font License).`)),
+  ];
+}
+function teach(which) {
+  sheet(which === 'next' ? 'Press the pedal for next page' : 'Press the pedal for page back', close => {
+    const listen = e => {
+      if (['Escape', 'Tab', 'Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) return;
+      e.preventDefault(); e.stopPropagation(); stop();
+      const other = which === 'next' ? 'prev' : 'next', st = state.settings;
+      st[other] = st[other].filter(k => k !== e.key);
+      st[which] = [e.key, ...store.DEFAULTS[which].filter(k => k !== e.key && !st[other].includes(k))];
+      saveSettings().catch(fail("That button couldn't be saved.")); close(); render(); toast('Got it.');
+    };
+    const stop = () => { removeEventListener('keydown', listen, true); clearInterval(watch); };
+    const note = h('p', null, 'Waiting for the pedal… If nothing happens, check that it\'s connected in Bluetooth settings and set to a keyboard or page-turn mode.');
+    addEventListener('keydown', listen, true);
+    const watch = setInterval(() => { if (!note.isConnected) stop(); }, 300);
+    return [note, h('div', { class: 'btns' }, btn('Cancel', close))];
+  });
+}
+async function prepareBackup() {
+  toast('Packing your charts…');
+  try { backup = await store.makeBackup(); } catch (e) { return fail("The backup couldn't be made.")(e); }
+  // iPad only opens the save panel right after a tap. If packing took too long, the button stays for a second tap.
+  render(); if (navigator.userActivation?.isActive !== false) shareBackup();
+}
+async function shareBackup() {
+  const f = backup;
+  try {
+    if (isApple && navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f] });
+    else { const a = h('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+  } catch (e) { if (e.name === 'AbortError' || e.name === 'NotAllowedError') return render(); return fail("The backup couldn't be saved.")(e); }
+  backup = null; state.settings.lastBackup = Date.now(); saveSettings().catch(() => {}); toast('Backup saved.'); render();
+}
+async function pickRestore(f) {
+  let b; try { b = await store.readBackup(f); } catch (e) { return toast(e.message); }
+  confirmSheet('Restore this backup?', `It holds ${plural(b.songs.length, 'song')} and ${plural(b.sets.length, 'set list')}${b.made ? `, saved ${new Date(b.made).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}. Songs and sets that are in both places go back to the backup's version. Anything newer stays.`, 'Restore', async () => {
+    try { await store.restore(b); toast('Backup restored.'); go('library'); } catch (e) { fail("The backup couldn't be restored. Nothing was changed.")(e); }
+  });
+}
+
+/* ---------- Start ---------- */
+
+async function keepStorage() { try { persisted = await navigator.storage.persisted() || await navigator.storage.persist(); } catch { persisted = false; } }
+async function startWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const first = !navigator.serviceWorker.controller; let reloading = false;
+  // Swap versions only when the player asked for it, never in the middle of a set.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (first && !newVersion) return render(); if (newVersion && !reloading) { reloading = true; location.reload(); } });
+  const reg = await navigator.serviceWorker.register('sw.js');
+  const offer = w => { if (w && navigator.serviceWorker.controller) { newVersion = w; render(); } };
+  offer(reg.waiting);
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
+}
+try { await store.load(); } catch (e) { console.error(e); root.replaceChildren(h('main', { class: 'screen' }, h('h1', null, "Your library couldn't be opened"), h('p', { class: 'empty' }, "This browser is blocking storage, or it's a private window. Open the app from its Home Screen icon."))); throw e; }
+await keepStorage();
+render();
+startWorker().catch(e => console.error(e));
