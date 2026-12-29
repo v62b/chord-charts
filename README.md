@@ -1,5 +1,7 @@
 # Chord Charts
 
+Live app: https://v62b.github.io/chord-charts/
+
 An offline chord chart and set list app for the iPad Home Screen. Plain HTML, CSS, and JavaScript with no build step.
 
 - Charts, notes, and set lists are stored only on the device (IndexedDB). Nothing is uploaded, and **no chart PDFs belong in this folder** except the public-domain hymns in `samples/`.
