@@ -70,7 +70,7 @@ function placeChords(parts, row) {
     } else {
       pos = 0;
       for (let i = 1; i < cx.length; i++) if (Math.abs(cx[i] - c.x) < Math.abs(cx[pos] - c.x)) pos = i;
-      if (text[pos] === ' ' && pos + 1 < text.length && text[pos + 1] !== ' ' && cx[pos + 1] - c.x < sp * 0.75) pos++;
+      if (text[pos] === ' ' && pos + 1 < text.length && text[pos + 1] !== ' ' && cx[pos + 1] - c.x < sp * 1.15) pos++;
       // A chord crowded by its neighbour was nudged right when the chart was printed. Put it back on its word.
       const before = chords[chords.indexOf(c) - 1];
       if (before?.x1 && c.x - before.x1 < sp * 1.7 && row.size > 3) {
