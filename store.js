@@ -64,7 +64,7 @@ export async function deleteSet(id) { await db.batch([['delete', 'sets', id]]); 
 
 export const unsureCount = s => s.lines.reduce((n, l) => n + (l.chords || l.items || []).filter(c => c.unsure).length, 0);
 export const noteCount = s => (s.topNote ? 1 : 0) + s.lines.filter(l => l.note).length;
-const same = l => l.type + '|' + (l.type === 'chords' ? chordsIn([l]).join(' ') : (l.text || '').replace(/\s+/g, ' ').trim().toLowerCase());
+const same = l => l.type + '|' + (l.type === 'chords' ? chordsIn([l]).join(' ') : (l.text || '').replace(/[.\s]+/g, ' ').trim().toLowerCase());
 // Moves notes onto a newer version of the same chart by matching the line they were written on. Unmatched notes go to the top.
 export function carryNotes(from, to) {
   const lost = [], used = new Set();

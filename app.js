@@ -7,7 +7,7 @@ import { driveId, driveKeyIn, listDrive, getDrive, DriveError } from './drive.js
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
 import { openEditor } from './editor.js';
-import { openStage, stageOpen, keySheet, lookControls } from './stage.js';
+import { openStage, stageOpen, refreshStage, keySheet, lookControls } from './stage.js';
 
 const root = document.getElementById('app');
 const APP = self.APP;
@@ -317,7 +317,30 @@ function driveBox() {
 }
 // Songs imported before the app could read pictures, or where reading failed.
 const pictures = () => songs().filter(s => s.original && !s.lines.length);
-const outdated = () => songs().filter(s => s.original && s.lines.length && s.reader < READER && (s.scanned || s.credits.some(c => /^\(C\) /.test(c))));
+const outdated = () => songs().filter(s => s.original && s.lines.length && s.reader < READER && (s.scanned || dotted(s) || PLANNING.test(s.title) || s.credits.some(c => /^\(C\) /.test(c))));
+// Planning Center puts dots where other charts have spaces. Charts read before the app knew that are full of them.
+const dotted = s => s.lines.filter(l => /[^\s.]\.+[^\s.]+\.+[^\s.]/.test(l.text || '') && !/[^\s.] +[^\s.]/.test(l.text)).length > 2;
+const PLANNING = /\[[^\]]*\bbpm\b[^\]]*\]$/i;
+// Reads a song's original PDF again, keeping its notes, its key and any title the player typed.
+async function reread(s, data, step) {
+  const r = await readChart(data, step);
+  if (!r.lines.length) return null;
+  const flat = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Swap a file name for the real title, but leave a title the player typed alone.
+  const title = r.title && flat(s.title).includes(flat(r.title)) ? r.title : s.title;
+  const next = store.cleanSong({ ...s, title, artist: /^\[/.test(s.artist) ? r.artist : s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: !!r.scanned, reader: READER });
+  if (s.lines.length) store.carryNotes(s, next);
+  await saveSong(next);
+  return r;
+}
+// A chart full of dots can't be played from, so it's put right without asking.
+async function mendDotted() {
+  let done = 0;
+  for (const s of songs().filter(s => s.original && s.reader < READER && dotted(s))) {
+    try { const f = await db.get('files', s.id); if (f && state.songs.get(s.id) === s && await reread(s, f.data)) done++; } catch (e) { console.error(e); }
+  }
+  if (done) { stopReader(); render(); refreshStage(); toast(`${plural(done, 'Planning Center chart')} cleaned up.`); }
+}
 async function rebuildPictures(list) {
   if (importing) return;
   tab = 'import'; imports = [];
@@ -326,14 +349,9 @@ async function rebuildPictures(list) {
     say(1, 1);
     try {
       const f = await db.get('files', s.id); if (!f) throw new Error('no file');
-      const r = await readChart(f.data, say);
-      if (!r.lines.length) { imports.push({ id: s.id, chords: 0, failed: !!s.lines.length }); continue; }
-      const flat = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
-      // Swap a file name for the real title, but leave a title the player typed alone.
-      const title = r.title && flat(s.title).includes(flat(r.title)) ? r.title : s.title;
-      const next = store.cleanSong({ ...s, title, artist: /^\[/.test(s.artist) ? r.artist : s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: !!r.scanned, reader: READER });
-      if (s.lines.length) store.carryNotes(s, next);
-      await saveSong(next); imports.push({ id: s.id, chords: r.chordCount });
+      const r = await reread(s, f.data, say);
+      if (!r) { imports.push({ id: s.id, chords: 0, failed: !!s.lines.length }); continue; }
+      imports.push({ id: s.id, chords: r.chordCount });
     } catch (e) { console.error(e); imports.push({ id: s.id, chords: 0, failed: true }); }
   }
   importing = ''; stopReader(); render();
@@ -444,3 +462,4 @@ try { await store.load(); } catch (e) { console.error(e); root.replaceChildren(h
 await keepStorage();
 render();
 startWorker().catch(e => console.error(e));
+mendDotted();

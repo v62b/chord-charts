@@ -13,6 +13,7 @@ const song = (i = S.i) => state.songs.get(S.items[i]?.songId);
 const curKey = (i = S.i) => { const it = S.items[i], s = song(i); return (it.key ?? (S.set ? null : s.playKey)) || s.key; };
 
 export const stageOpen = () => !!S;
+export const refreshStage = () => { if (S) stay(); };
 export async function openStage({ set, songId, index = 0, onClose, edit }) {
   // Songs deleted since the set was made are skipped, so the numbering matches what's playable.
   const items = set ? set.items.filter(i => state.songs.has(i.songId)) : [{ id: 'single', songId, key: null }];
