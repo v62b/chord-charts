@@ -1,6 +1,7 @@
 // The player's songs, sets, and settings: held in memory, saved to IndexedDB on every change.
 import * as db from './db.js';
 import { chordsIn } from './parse.js';
+import { TOP_CAPO } from './music.js';
 
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
@@ -27,10 +28,11 @@ function cleanLine(l) {
   return { type: 'gap' };
 }
 // Everything that enters the library passes through here, including restored backups.
+const cleanCapo = n => Number.isInteger(n) && n > 0 && n <= TOP_CAPO ? n : 0;
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(),
 });
 // Notes for one set only live with the set, not the song: at is the line they were written on (-1 for the whole song) and line is what it said.
 const cleanSetNotes = list => {
@@ -39,7 +41,7 @@ const cleanSetNotes = list => {
 };
 export const cleanSet = s => ({
   id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
-  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null, ...cleanSetNotes(i.notes) })),
+  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null, capo: cleanCapo(i.capo), ...cleanSetNotes(i.notes) })),
 });
 function cleanSettings(s) {
   const out = { ...DEFAULTS };

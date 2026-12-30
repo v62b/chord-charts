@@ -94,6 +94,35 @@ export function stepKey(keyName, by) {
 
 export const sameKey = (a, b) => { const x = parseKey(a), y = parseKey(b); return !!x && !!y && x.pc === y.pc && x.minor === y.minor; };
 
+// A capo raises every string, so the shapes are played in a key that many half steps lower.
+export const TOP_CAPO = 9;
+export const shapesFor = (keyName, capo) => capo ? stepKey(keyName, -capo) : keyName;
+// Shapes full of open strings, the reason to use a capo at all.
+const OPEN_SHAPES = new Set(['C', 'A', 'G', 'E', 'D', 'Am', 'Em', 'Dm']);
+export const openShape = keyName => OPEN_SHAPES.has(parseKey(keyName)?.name);
+// Chords that need a finger laid across all the strings, unlike the open ones every guitarist knows first.
+const barre = c => { const minor = /^(m(?!aj)|min|-)/.test(c.qual); return !OPEN_SHAPES.has(c.root + (minor ? 'm' : '')) && !(c.root === 'B' && /^7/.test(c.qual)); };
+// The easiest frets for this song, judged by the chords it really uses: { capo, shapes, hard: the barre chords left, share of the song they take up }.
+export function capoIdeas(chords, from, to, most = 3) {
+  const all = [];
+  for (let capo = 0; capo <= 7; capo++) {
+    const shapes = shapesFor(to, capo), played = chords.map(c => parseChord(transpose(c, from, shapes))).filter(c => c?.root), hard = played.filter(barre);
+    all.push({ capo, shapes, hard: [...new Set(hard.map(c => c.root + (/^(m(?!aj)|min|-)/.test(c.qual) ? 'm' : '')))], share: played.length ? hard.length / played.length : 0 });
+  }
+  const effort = i => i.share * 20 + i.capo * 0.7;
+  const plain = all[0], better = all.slice(1).filter(i => openShape(i.shapes) && effort(i) < effort(plain)).sort((a, b) => effort(a) - effort(b));
+  return better.slice(0, most);
+}
+// When the key moves, the capo moves with it so the shapes stay the same. If that's too far up the neck, it takes the lowest fret with open shapes.
+export function moveCapo(capo, from, to) {
+  const a = parseKey(from), b = parseKey(to);
+  if (!capo || !a || !b || a.minor !== b.minor) return capo || 0;
+  const next = mod(capo + b.pc - a.pc, 12);
+  if (next <= Math.max(7, capo)) return next;
+  for (let f = 0; f <= 7; f++) if (openShape(shapesFor(to, f))) return f;
+  return 0;
+}
+
 // Used only when a chart doesn't state its key.
 export function guessKey(chords) {
   const seen = chords.map(parseChord).filter(c => c && c.root);

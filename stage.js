@@ -1,7 +1,8 @@
 // The live view: one chart at a time, turned by pedal, swipe, or tap.
 import { h, btn, sheet, toast, sheetOpen, seg } from './ui.js';
 import { state, saveSong, saveSet, saveSettings, setNotes, writeSetNote } from './store.js';
-import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KEYS, sameKey, pretty } from './music.js';
+import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, shapesFor, openShape, capoIdeas, moveCapo, TOP_CAPO } from './music.js';
+import { chordsIn } from './parse.js';
 import { openPdf } from './pdf.js';
 import * as db from './db.js';
 
@@ -11,6 +12,11 @@ let turnedAt = 0, wake = null, drawing = 0;
 
 const song = (i = S.i) => state.songs.get(S.items[i]?.songId);
 const curKey = (i = S.i) => { const it = S.items[i], s = song(i); return (it.key ?? (S.set ? null : s.playKey)) || s.key; };
+
+// Where the key is kept, the capo is too: on the song, or on its place in a set.
+const capoHome = (i = S.i) => S.set ? S.items[i] : song(i);
+const curCapo = (i = S.i) => curKey(i) ? capoHome(i).capo || 0 : 0;
+const shapeKey = (i = S.i) => shapesFor(curKey(i), curCapo(i));
 
 export const stageOpen = () => !!S;
 export const refreshStage = () => { if (S) stay(); };
@@ -107,7 +113,7 @@ function colWidth(view, cols) {
 }
 // Lays every line out off screen to see how wide or tall it comes out.
 function measure(view, size, width) {
-  const s = song(), box = h('div', { class: 'measure', style: `width:${width}px` }), to = curKey(), own = setNotes(S.items[S.i], s).lines;
+  const s = song(), box = h('div', { class: 'measure', style: `width:${width}px` }), to = shapeKey(), own = setNotes(S.items[S.i], s).lines;
   root.style.setProperty('--fs', size + 'px');
   s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to, own.get(i))));
   s.credits.forEach((c, i) => box.append(h('div', { class: 'ln credit', 'data-i': s.lines.length, style: i ? null : 'padding-top:14px' }, c)));
@@ -174,10 +180,10 @@ async function show(at = S.page) {
   await document.fonts.ready;
   if (!S || run !== drawing) return;
   applyLook();
-  const s = song(), st = state.settings, key = curKey(), it = S.items[S.i];
+  const s = song(), st = state.settings, key = curKey(), capo = curCapo(), shapes = shapeKey(), it = S.items[S.i];
   const original = S.original || !s.lines.length;
   root.classList.toggle('locked', S.locked); root.classList.toggle('noting', S.noting && !original);
-  const facts = [S.set ? `Song ${S.i + 1} of ${S.items.length}` : null, s.tempo && `${s.tempo} bpm`, s.time, !sameKey(key, s.key) && s.key && `from ${pretty(s.key)}`].filter(Boolean).join('  ·  ');
+  const facts = [capo && `Capo ${capo}, play ${pretty(shapes)} shapes`, S.set ? `Song ${S.i + 1} of ${S.items.length}` : null, s.tempo && `${s.tempo} bpm`, s.time, !sameKey(key, s.key) && s.key && `from ${pretty(s.key)}`].filter(Boolean).join('  ·  ');
   const view = h('div', { class: 'view' }), top = [s.topNote, setNotes(it, s).top].filter(Boolean).join('\n');
   const tools = S.locked ? { disabled: true } : {};
   root.replaceChildren(
@@ -187,13 +193,14 @@ async function show(at = S.page) {
       btn('−', () => shiftKey(-1), { class: 'step', 'aria-label': 'Down a half step', ...tools }),
       btn(key ? 'Key of ' + pretty(key) : 'Set key', pickKey, { class: 'go', ...tools }),
       btn('+', () => shiftKey(1), { class: 'step', 'aria-label': 'Up a half step', ...tools }),
+      btn(capo ? `Capo ${capo}` : 'Capo', pickCapo, { 'aria-pressed': String(!!capo), ...tools }),
       btn('Numbers', () => { st.numbers = !st.numbers; saveSettings(); stay(); }, { 'aria-pressed': String(st.numbers), ...tools }),
       btn('Notes', () => { S.noting = !S.noting; stay(); }, { 'aria-pressed': String(S.noting), ...tools }),
       btn('⋯', more, { 'aria-label': 'More', ...tools })),
-    ...(st.bar && key ? [h('div', { class: 'nbar', 'aria-label': 'Number bar' }, numberBar(key).map(b => h('span', { class: b.extra ? 'extra' : null }, h('i', null, pretty(b.num)), pretty(b.chord))))] : []),
+    ...(st.bar && key ? [h('div', { class: 'nbar', 'aria-label': 'Number bar' }, numberBar(shapes).map(b => h('span', { class: b.extra ? 'extra' : null }, h('i', null, pretty(b.num)), pretty(b.chord))))] : []),
     ...(S.noting ? [h('div', { class: 'hint' }, h('span', null, original ? 'Notes on an original page go at the top of the song.' : 'Tap a line to add a note.'), btn(top ? 'Edit song note' : 'Add song note', () => editNote(null)), btn('Done', () => { S.noting = false; stay(); }))] : []),
     ...(top ? [h('div', { class: 'topnote', style: 'white-space:pre-line' }, top)] : []),
-    ...(original && s.lines.length && !sameKey(key, s.key) ? [h('div', { class: 'hint' }, h('span', null, `This is the original page, still in ${pretty(s.key)}. Your key of ${pretty(key)} shows on the chart.`))] : []),
+    ...(original && s.lines.length && !sameKey(shapes, s.key) ? [h('div', { class: 'hint' }, h('span', null, `This is the original page, still in ${pretty(s.key)}. Your ${capo ? `${pretty(shapes)} shapes for capo ${capo} show` : `key of ${pretty(key)} shows`} on the chart.`))] : []),
     view,
     h('div', { class: 'sfoot' },
       S.locked ? holdToUnlock() : btn('Lock', () => { S.locked = true; S.noting = false; stay(); toast('Locked, so stray taps do nothing. Swipes and the pedal still turn pages.'); }, { 'aria-label': 'Stage lock' }),
@@ -226,9 +233,9 @@ function comingUp(n) {
   if (!S.set) return [];
   const s = song(S.i + 1);
   if (!s) return ['Last song'];
-  const key = curKey(S.i + 1);
+  const key = curKey(S.i + 1), capo = curCapo(S.i + 1);
   const first = s.lines.flatMap(l => l.type === 'chords' ? l.items.map(i => i.c) : (l.chords || []).filter(c => !c.mark).map(c => c.sym)).find(Boolean);
-  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : ''))), first ? chordEl(first, s.key, key, 'land') : null].filter(Boolean);
+  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : '') + (capo ? `, capo ${capo}` : ''))), first ? chordEl(first, s.key, shapeKey(S.i + 1), 'land') : null].filter(Boolean);
 }
 function place(n) {
   S.page = n;
@@ -260,7 +267,11 @@ export function turn(by) {
 /* ---------- Keys, notes, options ---------- */
 
 async function setKey(k) {
-  const s = song(), it = S.items[S.i];
+  const s = song(), it = S.items[S.i], home = capoHome(), had = curCapo();
+  if (had) {
+    home.capo = moveCapo(had, curKey(), k);
+    if (home.capo !== had) toast(home.capo ? `Move the capo to fret ${home.capo} and play ${pretty(shapesFor(k, home.capo))} shapes.` : `Take the capo off and play in ${pretty(k)}.`);
+  }
   try {
     if (!s.key) { s.key = k; await saveSong(s); }
     else if (S.set) { it.key = sameKey(k, s.key) ? null : k; await saveSet(S.set); }
@@ -280,6 +291,23 @@ export function keySheet(title, current, original, pick) {
   });
 }
 const pickKey = () => keySheet(song().key ? 'Play it in' : 'Set the key', curKey(), song().key, setKey);
+
+// The song sounds the same with a capo on. What changes is the shapes, so every choice says which ones it gives.
+function pickCapo() {
+  const key = curKey();
+  if (!key) return pickKey();
+  sheet('Capo', close => {
+    const pick = async n => { close(); capoHome().capo = n; try { await (S.set ? saveSet(S.set) : saveSong(song())); } catch { toast("The capo changed here, but it couldn't be saved."); } stay(); };
+    const choice = n => btn('', () => pick(n), { class: [n === curCapo() && 'on', openShape(shapesFor(key, n)) && 'easy'].filter(Boolean).join(' ') || null, 'aria-label': n ? `Capo ${n}, ${shapesFor(key, n)} shapes` : 'No capo' });
+    const grid = h('div', { class: 'keys capo' }, Array.from({ length: TOP_CAPO + 1 }, (_, n) => { const b = choice(n); b.append(h('b', null, pretty(shapesFor(key, n))), h('small', null, n ? `Capo ${n}` : 'No capo')); return b; }));
+    const s = song(), ideas = capoIdeas(chordsIn(s.lines), s.key, key);
+    const why = i => !i.hard.length ? 'Every chord is open' : i.hard.length > 3 ? `${i.hard.length} barre chords` : `Barre chord${i.hard.length > 1 ? 's' : ''}: ${i.hard.map(pretty).join(', ')}`;
+    const best = h('div', { class: 'ideas' }, ideas.map(i => btn('', () => pick(i.capo), { class: i.capo === curCapo() ? 'on' : null, 'aria-label': `Suggested: capo ${i.capo}, ${i.shapes} shapes` })));
+    ideas.forEach((i, n) => best.children[n].append(h('b', null, `Capo ${i.capo}, ${pretty(i.shapes)} shapes`), h('small', null, why(i))));
+    return [h('p', null, `The song still sounds in ${pretty(key)}. The chart shows the shapes to play.`),
+      ideas.length ? [h('p', { class: 'lab' }, 'Easiest for this song'), best, h('p', { class: 'lab' }, 'Every fret')] : h('p', null, 'This song is already easy to play without a capo.'), grid, h('div', { class: 'btns' }, btn('Cancel', close))];
+  });
+}
 
 // In a set, a note can go on the song everywhere or on this set only.
 function editNote(i) {
@@ -349,7 +377,7 @@ function songSize(changed) {
 }
 function more() {
   sheet('Stage look', close => [lookControls(stay), h('div', { class: 'btns' },
-    btn('Edit arrangement', () => { close(); S.edit(song(), () => { if (S) stay(); }, curKey()); }, { class: 'left' }), btn('Done', close, { class: 'go' }))], { low: true });
+    btn('Edit arrangement', () => { close(); S.edit(song(), () => { if (S) stay(); }, shapeKey()); }, { class: 'left' }), btn('Done', close, { class: 'go' }))], { low: true });
 }
 
 function holdToUnlock() {
