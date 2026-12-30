@@ -23,11 +23,11 @@ export function toast(msg) {
 
 const layer = document.getElementById('layer');
 export const sheetOpen = () => layer.childElementCount > 0;
-export function sheet(title, build, { big, low } = {}) {
+export function sheet(title, build, { big, low, wide } = {}) {
   const scrim = h('div', { class: 'scrim' + (low ? ' low' : '') });
   const close = () => { document.activeElement?.blur(); scrim.remove(); removeEventListener('keydown', esc); };
   const esc = e => { if (e.key === 'Escape' && layer.lastChild === scrim) close(); };
-  const box = h('div', { class: 'sheet' + (big ? ' big' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('h2', null, title));
+  const box = h('div', { class: 'sheet' + (big ? ' big' : '') + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('h2', null, title));
   add(box, [build(close)].flat(9));
   scrim.append(box);
   let downOn;

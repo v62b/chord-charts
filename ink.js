@@ -116,7 +116,7 @@ export function drawInk(page, homes, song, em) {
   for (const old of page.el.querySelectorAll('.ink')) old.remove();
   const found = [], layer = svg('svg', { class: 'ink', 'aria-hidden': 'true' }), under = svg('svg', { class: 'ink under', 'aria-hidden': 'true' }), base = page.el.getBoundingClientRect();
   for (const home of homes) for (const m of home.ink || []) {
-    if (m.k === 'cue' || m.k === 'hot') continue;   // part of the line itself, see marks.js
+    if (['cue', 'hot', 'beat'].includes(m.k)) continue;   // part of the line itself, see marks.js
     if (!m.s) {
       const bars = barsFor(m, page, song, em), g = svg('g', {});
       g.append(...bars.map(r => barEl(r, base, m.c, em))); if (bars.length) { under.append(g); found.push({ home, m, bars: bars.map(r => ({ left: r.left - base.left, right: r.right - base.left, top: r.top - base.top, bottom: r.bottom - base.top })), el: g }); }

@@ -6,8 +6,9 @@ import { TOP_CAPO } from './music.js';
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
-  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
-  cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '⊘', c: 'red' }], cuesAdded: 2,
+  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true, rhythmAs: 'boxes',
+  rhythms: [{ t: '1, 3 e', p: 'x---....xx--....', sig: '4/4' }, { t: '1, 3 &', p: 'x---....x-x-....', sig: '4/4' }, { t: '1 e, (3) e &', p: 'xx--.....xx-....', sig: '4/4' }],
+  cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '↑ Octave', c: 'amber' }, { t: '↓ Octave', c: 'blue' }, { t: '⊘', c: 'red' }], cuesAdded: 3,
   tags: ['CCM', 'Gospel', 'Hymn', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual', 'Other language', 'Christmas', 'Response'], tagsAdded: 3,
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
@@ -38,6 +39,7 @@ export const cleanSong = s => ({
   topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(), tags: cleanTags(s.tags), notTags: cleanTags(s.notTags), ...cleanInk(s.ink),
 });
 // Drawings: at is the line they were made on, line what it said, w the word they're measured from; or pg, an original page. A highlight runs from word w to word to. See ink.js.
+const isRhythm = r => typeof r?.p === 'string' && /^[xm.-]{4,64}$/.test(r.p);
 const cleanInk = list => {
   const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max, ink = [];
   for (const m of arr(list)) {
@@ -45,6 +47,7 @@ const cleanInk = list => {
     // A cue from the player's list, or a chord made to stand out (or, with on: false, told not to).
     if (whole(m?.at, 9999) && m.k === 'cue' && str(m.t).trim()) { ink.push({ at: m.at, line: str(m.line, 1100), k: 'cue', t: str(m.t, 40).trim(), c: str(m.c, 10) }); continue; }
     if (whole(m?.at, 9999) && m.k === 'hot' && whole(m.i, 999)) { ink.push({ at: m.at, line: str(m.line, 1100), k: 'hot', i: m.i, sym: str(m.sym, 40), on: !!m.on }); continue; }
+    if (whole(m?.at, 9999) && m.k === 'beat' && isRhythm(m)) { ink.push({ at: m.at, line: str(m.line, 1100), k: 'beat', p: m.p, sig: str(m.sig, 5) }); continue; }
     const snapped = !s.length && m?.k === 'hl' && whole(m.at, 9999) && whole(m.w, 999) && whole(m.to, 999) && m.to >= m.w;
     if (snapped) { ink.push({ at: m.at, w: m.w, to: m.to, ...(['ch', 'all'].includes(m.r) ? { r: m.r } : {}), line: str(m.line, 1100), k: 'hl', c: str(m.c, 10) }); continue; }
     if (!s.length || !(whole(m.pg, 999) && m.pg || whole(m.at, 9999))) continue;
@@ -66,7 +69,8 @@ function cleanSettings(s) {
   for (const k in DEFAULTS) if (typeof s?.[k] === typeof DEFAULTS[k] && Array.isArray(s[k]) === Array.isArray(DEFAULTS[k])) out[k] = s[k];
   out.cues = arr(out.cues).map(q => ({ t: str(q?.t, 40).trim(), c: str(q?.c, 10) })).filter(q => q.t).slice(0, 40);
   // Starter cues that came later are added once to a list saved before them.
-  if (s && !(s.cuesAdded >= 2)) for (const q of DEFAULTS.cues.slice(-3)) if (!out.cues.some(o => o.t.toLowerCase() === q.t.toLowerCase())) out.cues.push({ ...q });
+  const later = [[2, ['Moog', 'Guitar', '⊘']], [3, ['↑ Octave', '↓ Octave']]].filter(([n]) => s && !(s.cuesAdded >= n)).flatMap(x => x[1]);
+  for (const q of DEFAULTS.cues.filter(q => later.includes(q.t))) if (!out.cues.some(o => o.t.toLowerCase() === q.t.toLowerCase())) out.cues.push({ ...q });
   out.cuesAdded = DEFAULTS.cuesAdded; out.tags = cleanTags(out.tags);
   if (s && Array.isArray(s.tags) && !(s.tagsAdded >= 2)) {
     const lacks = t => !out.tags.some(o => o.toLowerCase() === t.toLowerCase());
@@ -75,6 +79,7 @@ function cleanSettings(s) {
   }
   if (s && !(s.tagsAdded >= 3) && out.tags.includes('Gospel') && out.tags.includes('Hymn')) { out.tags = out.tags.filter(t => t !== 'Hymn'); out.tags.splice(out.tags.indexOf('Gospel') + 1, 0, 'Hymn'); }
   out.tagsAdded = DEFAULTS.tagsAdded;
+  out.rhythms = arr(out.rhythms).filter(isRhythm).map(r => ({ t: str(r.t, 40).trim(), p: r.p, sig: str(r.sig, 5) })).slice(0, 60);
   return out;
 }
 

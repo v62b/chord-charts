@@ -5,7 +5,8 @@ import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KE
 import { chordsIn } from './parse.js';
 import { openPdf } from './pdf.js';
 import { COLORS, drawInk, inkPad } from './ink.js';
-import { CUE_COLORS, cueEl, marksFor, dress, stop, opening, toggleCue, toggleChord } from './marks.js';
+import { CUE_COLORS, cueEl, marksFor, dress, stop, opening, toggleCue, toggleChord, setRhythm } from './marks.js';
+import { meter, tidy, tapStep, fillWith, sayRhythm, rhythmEl, noteIcon, STEADY, steadyFor } from './rhythm.js';
 import * as db from './db.js';
 
 const root = document.getElementById('stage');
@@ -119,7 +120,7 @@ function measure(view, size, width) {
   root.style.setProperty('--fs', size + 'px');
   s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to, own.get(i))));
   s.credits.forEach((c, i) => box.append(h('div', { class: 'ln credit', 'data-i': s.lines.length, style: i ? null : 'padding-top:14px' }, c)));
-  dress(box, marksFor(s, inkHomes(), state.settings.alts));
+  dress(box, marksFor(s, inkHomes(), state.settings.alts), state.settings.rhythmAs);
   view.append(box);
   spreadChords(box, size);
   return box;
@@ -231,17 +232,17 @@ const stay = () => show(S.original || !song().lines.length ? S.page : { line: S.
 function comingUp(n) {
   const page = S.pages[n + 1]?.el, chord = page?.querySelector('.ch:not(.mark), .c');
   if (page) {
-    const top = page.querySelector('.ln:not(.gap)'), { rest, cues } = top && !top.classList.contains('credit') ? opening(song(), inkHomes(), Number(top.dataset.i)) : { cues: [] };
-    if (!chord && !rest && !cues.length) return [];
-    return [h('span', { class: 'what' }, 'Next page', top?.classList.contains('section') ? h('b', null, top.querySelector('.body').textContent) : null), ...cues.map(q => cueEl(q, 'span')), rest ? h('span', { class: 'land rest' }, stop()) : chord && h('span', { class: 'land' + (chord.matches('.hot, .alt') ? ' alt' : '') }, ...[...chord.childNodes].map(c => c.cloneNode(true)))].filter(Boolean);
+    const top = page.querySelector('.ln:not(.gap)'), { rest, cues, beat } = top && !top.classList.contains('credit') ? opening(song(), inkHomes(), Number(top.dataset.i)) : { cues: [] };
+    if (!chord && !rest && !cues.length && !beat) return [];
+    return [h('span', { class: 'what' }, 'Next page', top?.classList.contains('section') ? h('b', null, top.querySelector('.body').textContent) : null), ...cues.map(q => cueEl(q, 'span')), beat && rhythmEl(beat, state.settings.rhythmAs), rest ? h('span', { class: 'land rest' }, stop()) : chord && h('span', { class: 'land' + (chord.matches('.hot, .alt') ? ' alt' : '') }, ...[...chord.childNodes].map(c => c.cloneNode(true)))].filter(Boolean);
   }
   if (!S.set) return [];
   const s = song(S.i + 1);
   if (!s) return ['Last song'];
   const key = curKey(S.i + 1), capo = curCapo(S.i + 1);
-  const { rest, cues } = opening(s, inkHomes(S.i + 1), s.lines.findIndex(l => l.type !== 'gap'));
+  const { rest, cues, beat } = opening(s, inkHomes(S.i + 1), s.lines.findIndex(l => l.type !== 'gap'));
   const first = s.lines.flatMap(l => l.type === 'chords' ? l.items.map(i => i.c) : (l.chords || []).filter(c => !c.mark).map(c => c.sym)).find(Boolean);
-  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : '') + (capo ? `, capo ${capo}` : ''))), ...cues.map(q => cueEl(q, 'span')), rest ? h('span', { class: 'land rest' }, stop()) : first ? chordEl(first, s.key, shapeKey(S.i + 1), 'land') : null].filter(Boolean);
+  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : '') + (capo ? `, capo ${capo}` : ''))), ...cues.map(q => cueEl(q, 'span')), beat && rhythmEl(beat, state.settings.rhythmAs), rest ? h('span', { class: 'land rest' }, stop()) : first ? chordEl(first, s.key, shapeKey(S.i + 1), 'land') : null].filter(Boolean);
 }
 function place(n) {
   S.page = n;
@@ -356,7 +357,7 @@ function editNote(i) {
 
 let tool = 'pen', color = 'yellow';
 const sketching = () => !!S?.noting && state.settings.noteBy === 'draw';
-const noteBy = () => seg([['type', 'Type'], ['cue', 'Cues'], ['chord', 'Chords'], ['draw', 'Draw']], state.settings.noteBy, v => { state.settings.noteBy = v; saveSettings().catch(() => {}); stay(); });
+const noteBy = () => seg([['type', 'Type'], ['cue', 'Cues'], ['chord', 'Chords'], ['beat', 'Rhythm'], ['draw', 'Draw']], state.settings.noteBy, v => { state.settings.noteBy = v; saveSettings().catch(() => {}); stay(); });
 // With Pencil in hand, fingers and palms turn pages instead of leaving marks.
 const inkTakes = e => sketching() && (e.pointerType !== 'touch' || state.settings.finger);
 const inkHome = () => S.set && state.settings.noteWhere === 'set' ? S.items[S.i] : song();
@@ -382,7 +383,7 @@ function wireInk(view) {
 }
 /* Cues and chords: tap to place, tap again to take off. */
 let cueAt = 0;
-const marking = () => !!S?.noting && ['cue', 'chord'].includes(state.settings.noteBy);
+const marking = () => !!S?.noting && ['cue', 'chord', 'beat'].includes(state.settings.noteBy);
 const undoBtn = () => btn('Undo', () => { const u = S.undo?.pop(); if (!u) return; u.home.ink = u.before; keepInk(u.home); }, { class: 'undo', disabled: !S.undo?.length });
 const whereSeg = () => S.set ? seg([['all', 'Everywhere'], ['set', 'This set']], state.settings.noteWhere === 'set' ? 'set' : 'all', v => { state.settings.noteWhere = v; saveSettings().catch(() => {}); }) : null;
 const doneBtn = () => btn('Done', () => { S.noting = false; stay(); });
@@ -390,6 +391,12 @@ function markBar(original) {
   const st = state.settings, bar = (...kids) => h('div', { class: 'hint inkbar' }, noteBy(), ...kids.filter(Boolean), undoBtn(), whereSeg(), h('span', { class: 'fill' }), doneBtn());
   if (original) return bar(h('span', null, 'Go back to the chart to use this.'));
   if (st.noteBy === 'chord') return bar(h('span', { class: 'say' }, 'Tap a chord to make it stand out.'));
+  if (st.noteBy === 'beat') {
+    const picks = h('div', { class: 'cues rpicks' }), draw = () => picks.replaceChildren(...STEADY.map(([n, , t]) => { const b = btn('', () => { beatPick = n; draw(); }, { 'aria-label': t, 'aria-pressed': String(beatPick === n) }); b.append(noteIcon(n, true), h('span', null, t)); return b; }),
+      btn('Custom', () => { beatPick = 0; draw(); }, { 'aria-pressed': String(!beatPick) }));
+    draw();
+    return bar(picks, h('span', { class: 'say' }, 'Pick one, then tap a section.'), rhythmSeg());
+  }
   const list = h('div', { class: 'cues' }), fill = () => list.replaceChildren(...st.cues.map((q, i) => { const b = cueEl(q, 'button'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === cueAt)); b.addEventListener('click', () => { cueAt = i; fill(); }); return b; }), btn('Edit list', editCues));
   if (cueAt >= st.cues.length) cueAt = 0;
   fill();
@@ -404,6 +411,16 @@ function placeMark(x, y) {
     if (!toggleCue(home, inkHomes(), s, Number(ln.dataset.i), q)) return toast(home === s ? 'That cue is on this set only. Switch to This set to remove it.' : 'That cue shows everywhere. Switch to Everywhere to remove it.');
     return done();
   }
+  if (st.noteBy === 'beat') {
+    const ln = document.elementFromPoint(x, y)?.closest('.ln[data-i]:not(.credit):not(.gap)');
+    if (!ln || !page.contains(ln)) return;
+    // Anywhere in a section counts as the section. A chart with no headings keeps the rhythm on the line itself.
+    const i = Number(ln.dataset.i), head = s.lines.findLastIndex((l, j) => j <= i && l.type === 'section');
+    if (!beatPick) return editRhythm(head < 0 ? i : head);
+    const at = head < 0 ? i : head, sig = songSig(s), p = steadyFor(beatPick, sig), own = marksFor(s, [home], false).beats.get(at);
+    setRhythm(home, s, at, own?.p === p ? null : p, sig);
+    return done();
+  }
   let best = null;
   for (const ln of page.querySelectorAll('.ln[data-i]:not(.credit)')) ln.querySelectorAll('.ch, .c').forEach((c, i) => {
     if (c.classList.contains('mark')) return;
@@ -412,6 +429,44 @@ function placeMark(x, y) {
   });
   if (!best) return;
   toggleChord(home, inkHomes(), s, best.at, best.i, st.alts); done();
+}
+const rhythmSeg = () => seg([['boxes', 'Boxes'], ['notes', 'Notes']], state.settings.rhythmAs, v => { state.settings.rhythmAs = v; saveSettings().catch(() => {}); if (S) stay(); });
+let noteLen = 2, beatPick = 2; // beatPick 0 is a rhythm of your own
+const songSig = s => /^\d+\/\d+$/.test(s.time) ? s.time : '4/4';
+function editRhythm(at) {
+  const s = song(), st = state.settings, home = inkHome(), homes = inkHomes(), now = marksFor(s, homes, false).beats.get(at), own = marksFor(s, [home], false).beats.get(at), l = s.lines[at];
+  let sig = now?.sig || songSig(s), p = now ? tidy(now.p, sig) : '.'.repeat(meter(sig).bar), dot = false, mute = false;
+  const empty = () => !/[xm]/.test(p), len = () => dot && noteLen > 1 && noteLen < 16 ? noteLen * 1.5 : noteLen, kind = () => mute ? 'm' : 'x';
+  sheet(l.type === 'section' ? `Rhythm for ${l.text}` : 'Rhythm for this line', close => {
+    const look = h('div', { class: 'rlook' }), pad = h('div', { class: 'rpad' }), picks = h('div', { class: 'rlens' }), saved = h('div', { class: 'rsaved' }), name = h('input', { maxlength: 40, placeholder: 'Name, if you want to reuse it', 'aria-label': 'Name', autocomplete: 'off' });
+    const sigs = [...new Set([sig, '4/4', '3/4', '6/8'])], bars = () => p.length / meter(sig).bar;
+    const change = v => { p = v; draw(); };
+    const drawPicks = () => picks.replaceChildren(
+      ...[[16, 'Whole'], [8, 'Half'], [4, 'Quarter'], [2, '8th'], [1, '16th']].map(([n, t]) => { const b = btn('', () => { noteLen = n; drawPicks(); }, { 'aria-label': t, 'aria-pressed': String(noteLen === n) }); b.append(noteIcon(n), h('span', null, t)); return b; }),
+      btn('Dotted', () => { dot = !dot; drawPicks(); }, { 'aria-pressed': String(dot && len() !== noteLen), disabled: noteLen === 1 || noteLen === 16 }),
+      btn('Muted', () => { mute = !mute; drawPicks(); }, { 'aria-pressed': String(mute) }));
+    const draw = () => {
+      const m = meter(sig), on = c => c === 'x' || c === 'm';
+      look.replaceChildren(rhythmEl({ p, sig }, 'full'));
+      pad.replaceChildren(...Array.from({ length: bars() }, (_, b) => { let i = b * m.bar; return h('div', { class: 'rrow' }, m.groups.map(g => h('div', { class: 'rgroup', style: `flex-grow:${g}` }, Array.from({ length: g }, () => { const k = i++, c = p[k]; return btn(m.count(k % m.bar), () => change(tapStep(p, k, len(), kind())), { class: 'rs' + (on(c) ? ' on' : '') + (c === 'm' ? ' mu' : c === '-' ? ' ho' : ''), 'aria-label': `${bars() > 1 ? `Bar ${b + 1}, ` : ''}beat ${m.count(k % m.bar)}, box ${k + 1}`, 'aria-pressed': String(on(c)) }); })))); }));
+      twice.textContent = bars() > 1 ? 'Back to one bar' : 'Add a second bar';
+      clear.disabled = empty(); keep.disabled = empty();
+      const fits = st.rhythms.filter(r => meter(r.sig).groups.join() === m.groups.join());
+      saved.replaceChildren(...fits.map(r => { const b = btn('', () => { change(tidy(r.p, sig)); }, { class: 'rpick', 'aria-label': `Use ${r.t}` }); b.append(h('span', null, r.t), rhythmEl(r, st.rhythmAs)); return h('div', null, b, btn('✕', () => { st.rhythms = st.rhythms.filter(o => o !== r); saveSettings().catch(() => {}); draw(); }, { class: 'quiet', 'aria-label': `Remove ${r.t}` })); }));
+    };
+    const twice = btn('', () => { const n = meter(sig).bar; change(bars() > 1 ? tidy(p.slice(0, n), sig) : p + p); });
+    const clear = btn('Clear', () => change('.'.repeat(p.length))), keep = btn('Save to list', () => {
+      const t = name.value.trim() || sayRhythm(p, sig), i = st.rhythms.findIndex(r => r.t.toLowerCase() === t.toLowerCase());
+      if (i < 0) st.rhythms.unshift({ t, p, sig }); else st.rhythms[i] = { t, p, sig };
+      saveSettings().then(() => toast(`Saved “${t}” to your rhythms.`), () => toast("That rhythm couldn't be saved. Your iPad's storage may be full.")); name.value = ''; name.blur(); draw();
+    });
+    const put = v => { close(); if (!S || v === undefined) return; const before = home.ink || []; setRhythm(home, s, at, v, sig); (S.undo ||= []).push({ home, before }); keepInk(home); };
+    drawPicks(); draw();
+    return [h('p', null, 'Pick a length, then tap where it lands. Tap the same note again to take it away.'), picks, pad, look,
+      h('div', { class: 'rtools' }, seg(sigs.map(v => [v, v]), sig, v => { sig = v; change(tidy(p.slice(0, meter(v).bar * 2), v)); }), btn('Fill the bar', () => change(tidy(fillWith(p.length, len(), kind()), sig))), twice, clear),
+      h('div', { class: 'lab' }, 'Your rhythms'), saved, h('div', { class: 'rname' }, name, keep),
+      h('div', { class: 'btns' }, own ? btn('Remove', () => put(null), { class: 'danger left' }) : null, btn('Cancel', close), btn('Done', () => put(empty() ? (own ? null : undefined) : p), { class: 'go' }))];
+  }, { wide: true });
 }
 function editCues() {
   const st = state.settings, names = Object.keys(CUE_COLORS), rows = st.cues.map(q => ({ ...q, was: q }));
@@ -437,7 +492,7 @@ function editCues() {
       } catch { toast("Your cues couldn't be saved. Your iPad's storage may be full."); }
       if (S) stay();
     };
-    return [h('p', null, 'Changing a cue also changes it where you\'ve already placed it. Removing one leaves those alone. ⊘ means don\'t play, and you can put words after it.'), list,
+    return [h('p', null, 'Changing a cue also changes it where you\'ve already placed it. Removing one leaves those alone. ⊘ means don\'t play, ↑ and ↓ draw an arrow, and you can put words after it.'), list,
       h('div', { class: 'btns' }, btn('Add a cue', () => { rows.push({ t: '', c: names[rows.length % names.length] }); draw(); list.lastElementChild.querySelector('input').focus(); }, { class: 'left' }), btn('Cancel', close), btn('Save', save, { class: 'go' }))];
   });
 }
@@ -465,6 +520,7 @@ export function lookControls(changed) {
     S ? null : h('div', { class: 'set-line' }, h('span', null, 'Columns'), seg([['auto', 'Auto'], ['1', '1'], ['2', '2']], st.columns, v => set('columns', v))),
     h('div', { class: 'set-line' }, h('span', null, 'Number bar'), seg([[true, 'Show'], [false, 'Hide']], st.bar, v => set('bar', v))),
     h('div', { class: 'set-line' }, h('span', null, 'Mark changed chords'), seg([[true, 'On'], [false, 'Off']], st.alts, v => set('alts', v))),
+    h('div', { class: 'set-line' }, h('span', null, 'Rhythms'), seg([['boxes', 'Boxes'], ['notes', 'Notes']], st.rhythmAs, v => set('rhythmAs', v))),
     h('div', { class: 'set-line' }, h('span', null, 'Original pages'), seg([[true, 'Dark'], [false, 'White']], st.invert, v => set('invert', v))),
   ];
 }

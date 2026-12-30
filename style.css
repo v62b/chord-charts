@@ -221,3 +221,25 @@ label > * { margin-top: 6px; color: var(--text); }
 @media (max-width: 560px) { .set-line { flex-wrap: wrap; } .size .slide { flex-basis: 100%; } .size input { max-width: none; } }
 @media (max-width: 860px) { .shead { gap: 6px; } .shead button { padding: 0 10px; font-size: 16px; } .shead .step { min-width: 42px; } }
 @media (max-width: 560px) { .ideas button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 8px 14px; } }
+
+/* Rhythms */
+.rh { --c: #ece8ff; display: flex; flex-wrap: wrap; gap: .35em .9em; flex: none; max-width: 100%; color: var(--c); opacity: max(var(--soft), .85); }
+.rbar { display: flex; gap: .3em; } .rbar + .rbar { position: relative; } .rbar + .rbar::before { content: ''; position: absolute; left: -.5em; top: 0; bottom: .1em; width: 1.5px; background: #5b5191; }
+.asboxes { font-size: calc(var(--fs) * .8); } .rbeat { display: flex; gap: .12em; }
+.rc { width: .98em; display: grid; justify-items: center; gap: .12em; line-height: 1; }
+.rc i { width: 100%; height: .62em; border-radius: .18em; background: #2b2450; box-sizing: border-box; } .rc b { height: .95em; font-size: .95em; font-weight: 500; color: #857cb3; } .rc.on b { font-weight: 750; color: var(--c); }
+.rc.on i { background: var(--c); } .rc.mu i { background: none; border: .13em solid var(--c); } .rc.long i { border-radius: .18em 0 0 .18em; }
+.rc.ho i { justify-self: end; width: calc(100% + .16em); background: color-mix(in srgb, var(--c) 62%, #0b0916); border-radius: 0; } .rc.ho:first-child i { width: calc(100% + .32em); }
+.asnotes { font-size: calc(var(--fs) * 1.5); } .score { display: block; fill: currentColor; overflow: visible; }
+.next .rh { --fs: 20px; } @media (max-width: 900px) { .next .rh { display: none; } }
+.sheet.wide { max-width: 760px; }
+.rlens { display: flex; flex-wrap: wrap; gap: 8px; } .rlens button { padding: 0 14px; display: inline-flex; align-items: center; gap: 9px; } .rlens .score { font-size: 27px; } .rlens button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.rpad { display: grid; gap: 12px; margin: 16px 0 12px; } .rrow { display: flex; flex-wrap: wrap; gap: 10px; } .rgroup { display: flex; gap: 4px; flex: 1 1 130px; }
+.rs { flex: 1 1 0; min-width: 0; min-height: 64px; padding: 0; border-radius: 9px; background: #251f45; color: #978fc0; font-size: 18px; } .rs.on { background: #ece8ff; color: #17122d; font-weight: 750; } .rs.ho { background: #8d84b8; color: #17122d; } .rs.mu { background: none; box-shadow: inset 0 0 0 2.5px #ece8ff; color: #ece8ff; }
+.rlook { min-height: 58px; display: flex; align-items: center; justify-content: center; } .rlook .rh { --fs: 34px; justify-content: center; }
+.rtools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; } .sheet .lab { clear: both; }
+.rsaved { display: grid; gap: 7px; max-height: 196px; overflow-y: auto; } .rsaved > div { display: flex; gap: 4px; } .rpick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; justify-content: space-between; text-align: left; min-height: 52px; } .rpick .rh { --fs: 20px; } .rpick span { overflow: hidden; text-overflow: ellipsis; }
+.rname { display: flex; gap: 10px; margin-top: 10px; } .sheet .rname input { flex: 1; min-width: 0; margin: 0; }
+.rh.steady { font-size: calc(var(--fs) * .78); align-items: center; flex-wrap: nowrap; gap: .42em; font-weight: 700; white-space: nowrap; } .rh.steady .score { font-size: 1.35em; flex: none; } .rh.steady span { text-box: trim-both cap alphabetic; }
+.cue .arrow { flex: none; display: block; width: .84em; height: 1em; fill: none; stroke: currentColor; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.rpicks button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 13px; font-size: 16px; } .rpicks .score { font-size: 24px; }
