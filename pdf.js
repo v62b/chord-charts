@@ -11,7 +11,7 @@ async function open(data) {
 }
 export async function parsePdf(data) {
   const doc = await open(data);
-  try { return parsePages(await readPages(doc)); } finally { doc.loadingTask.destroy(); }
+  try { return parsePages(await readPages(doc, (await lib).OPS)); } finally { doc.loadingTask.destroy(); }
 }
 export async function openPdf(data) {
   const doc = await open(data);
@@ -54,7 +54,7 @@ export async function readPictures(data, step = () => {}) {
 }
 // Text if the PDF has it. If not, or if no chords turn up in the text, reads the pages as pictures.
 // Goes up when the picture reader gets better, so the app can offer to read older charts again.
-export const READER = 3;
+export const READER = 4;
 export async function readChart(data, step) {
   const plain = await parsePdf(data);
   if (plain.hasText && plain.chordCount) return plain;

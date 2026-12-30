@@ -99,8 +99,9 @@ function assemble(rows, { header }) {
     return hit;
   };
   // Credits run from the first CCLI or copyright line to the foot of that page.
-  const creditTop = {};
-  for (const r of rows) if (CREDIT.test(text(r))) creditTop[r.page] = Math.min(creditTop[r.page] ?? Infinity, r.y);
+  const creditTop = {}; let order = '';
+  for (const r of rows) if (CREDIT.test(text(r)) && !chordRow(r.words))   // "(C) G Am" is chords, not copyright
+    creditTop[r.page] = Math.min(creditTop[r.page] ?? Infinity, r.y);
   let body = [];
   for (const r of rows) {
     const s = text(r);
@@ -117,7 +118,15 @@ function assemble(rows, { header }) {
     const names = [];
     let titling = true;
     for (const r of head) {
-      const s = text(r);
+      let s = text(r);
+      // Planning Center: "O Holy Night [C, 150 bpm, 6/4]", then "[Artist] by writers", then the running order.
+      const tag = /^(.*\S)\s*\[([^\]]+)\]$/.exec(s), parts = tag ? tag[2].split(/\s*,\s*/) : [];
+      if (!meta.title && parts.length && parts.every(p => parseKey(p) || /^\d+(\.\d+)?\s*bpm$/i.test(p) || /^\d+\/\d+$/.test(p))) {
+        s = tag[1];
+        for (const p of parts) if (parseKey(p)) meta.key ||= parseKey(p).name; else if (/bpm/i.test(p)) meta.tempo ||= String(Math.round(parseFloat(p))); else meta.time ||= p;
+      }
+      const by = /^\[([^\]]+)\]\s+by\s+(.+)$/i.exec(s); if (by) s = `${by[1]} · ${by[2]}`;
+      if (meta.title && s.includes(',') && s.split(/\s*,\s*/).every(p => isSection(p) || /^(?:v|c|b|p|pc|t|e|i|o|inst|int|tag|br|ch|pre|misc)\s*\d*[a-d]?(?:\s*x\s*\d+)?$/i.test(p))) { order = s; titling = false; continue; }
       if (titling && r.size >= titleSize - 0.5 && (!meta.title || r.size > (head.at(-1).size + 1))) { meta.title = (meta.title + ' ' + s).trim(); continue; }
       if (meta.title) titling = false;
       if (!readMeta(s)) names.push(s);
@@ -127,8 +136,9 @@ function assemble(rows, { header }) {
     body = body.slice(head.length);
     const title = meta.title.toLowerCase();
     body = body.filter(r => {
-      if (r.page === 0) return true;
       const s = text(r);
+      if (r.low && /^\d{1,2}$/.test(s)) return false;   // page number
+      if (r.page === 0) return true;
       if (/^(page\s*)?\d+\s*(\/|of)\s*\d+$/i.test(s)) return false;
       return !(r.top && ((title && s.toLowerCase().startsWith(title)) || (readMeta(s) && s.length < 80)));
     });
@@ -142,11 +152,12 @@ function assemble(rows, { header }) {
     return 0;
   }
 
-  const lines = [];
+  const lines = order ? [{ type: 'lyric', text: order, chords: [] }, { type: 'gap' }] : [];
   for (let i = 0; i < body.length; i++) {
     const r = body[i], next = body[i + 1], prev = body[i - 1], s = text(r);
     if (r.blank) { if (lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' }); continue; }
     if (prev && !prev.blank && prev.page === r.page && prev.col === r.col && r.y - prev.y > r.gapAt && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
+    if (prev && prev.page !== r.page && isSection(s) && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
     if (r.bracket) { lines.push(r.bracket); continue; }
     if (isSection(s)) { lines.push({ type: 'section', text: s.replace(/^[\[(](.*)[\])]:?$/, '$1').replace(/:$/, '') }); continue; }
     const k = sectionLead(r);
@@ -269,7 +280,7 @@ export function parsePages(pages) {
     cols.forEach((list, col) => {
       const steps = list.slice(1).map((r, i) => r.y - list[i].y).sort((a, b) => a - b);
       const typical = steps[steps.length >> 1] || 12;
-      for (const r of list) rows.push({ ...r, page, col, top: r.y < 0.14 * p.height, gapAt: Math.max(1.75 * typical, 1.9 * r.size), reach: 2.3 * r.size });
+      for (const r of list) rows.push({ ...r, page, col, top: r.y < 0.14 * p.height, low: r.y > 0.9 * p.height, gapAt: Math.max(1.75 * typical, 1.9 * r.size), reach: 2.3 * r.size });
     });
   });
   const out = assemble(rows, { header: true });

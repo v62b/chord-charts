@@ -64,7 +64,7 @@ function banners() {
   const pics = importing ? [] : pictures().filter(s => !imports.some(r => r.id === s.id));
   if (pics.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `${plural(pics.length, 'song')} in your library ${pics.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}. The app can read ${pics.length === 1 ? 'it' : 'them'} and rebuild ${pics.length === 1 ? 'it as a chart' : 'them as charts'}.`), btn('Rebuild now', () => rebuildPictures(pictures()), { class: 'go' })));
   const old = importing ? [] : outdated();
-  if (old.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `The app reads picture charts much better now. ${plural(old.length, 'chart')} in your library ${old.length === 1 ? 'was' : 'were'} read the old way.`),
+  if (old.length && ['library', 'import'].includes(tab)) out.push(h('div', { class: 'banner' }, h('p', null, `The app reads charts much better now. ${plural(old.length, 'chart')} in your library ${old.length === 1 ? 'was' : 'were'} read the old way.`),
     btn('Read again', () => confirmSheet(`Read ${plural(old.length, 'chart')} again?`, 'Each chart is rebuilt from its original PDF, which replaces any chord or word fixes you made to it by hand. Your notes, keys and set lists stay.', 'Read again', () => rebuildPictures(old)), { class: 'go' }),
     btn('Keep as they are', async () => { try { for (const s of old) { s.reader = READER; await saveSong(s); } } catch (e) { fail("That couldn't be saved.")(e); } render(); })));
   return out;
@@ -317,7 +317,7 @@ function driveBox() {
 }
 // Songs imported before the app could read pictures, or where reading failed.
 const pictures = () => songs().filter(s => s.original && !s.lines.length);
-const outdated = () => songs().filter(s => s.original && s.scanned && s.lines.length && s.reader < READER);
+const outdated = () => songs().filter(s => s.original && s.lines.length && s.reader < READER && (s.scanned || s.credits.some(c => /^\(C\) /.test(c))));
 async function rebuildPictures(list) {
   if (importing) return;
   tab = 'import'; imports = [];
@@ -331,7 +331,7 @@ async function rebuildPictures(list) {
       const flat = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
       // Swap a file name for the real title, but leave a title the player typed alone.
       const title = r.title && flat(s.title).includes(flat(r.title)) ? r.title : s.title;
-      const next = store.cleanSong({ ...s, title, artist: s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: true, reader: r.reader });
+      const next = store.cleanSong({ ...s, title, artist: /^\[/.test(s.artist) ? r.artist : s.artist || r.artist, key: s.key || r.key, keyFound: s.key ? true : r.keyFound, tempo: s.tempo || r.tempo, time: s.time || r.time, credits: r.credits, lines: r.lines, hasText: true, scanned: !!r.scanned, reader: READER });
       if (s.lines.length) store.carryNotes(s, next);
       await saveSong(next); imports.push({ id: s.id, chords: r.chordCount });
     } catch (e) { console.error(e); imports.push({ id: s.id, chords: 0, failed: true }); }
