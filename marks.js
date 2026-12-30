@@ -42,7 +42,7 @@ export function dress(box, marks) {
     if (el.classList.contains('credit')) continue;
     if (hot) el.querySelectorAll('.ch, .c').forEach((c, i) => { const v = hot.get(i); if (v === 'on') c.classList.add('hot'); else if (v === 'auto') c.classList.add('alt'); });
     if (tag) el.append(h('span', { class: 'alt-tag' }, tag));
-    if (cues) { el.classList.add('noted'); el.append(...cues.map(q => cueEl(q))); }
+    if (cues) { el.classList.add('noted'); el[el.classList.contains('section') ? 'prepend' : 'append'](...cues.map(q => cueEl(q))); }   // a section's cues come before its name
   }
 }
 // Tapping a line with a cue puts it there, or takes it off again. Returns false if it belongs to the other place and can't be changed from here.
