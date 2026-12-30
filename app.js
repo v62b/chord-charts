@@ -161,9 +161,9 @@ function addSongs(set) {
 }
 
 // Tags to tap, most useful right above a search box.
-function tagBar(on, changed, single) {
+function tagBar(on, changed, single, editable) {
   const bar = h('div', { class: 'tagbar', role: 'group', 'aria-label': 'Tags' });
-  const draw = () => bar.replaceChildren(...state.settings.tags.map(t => btn(t, () => { const had = on.has(t); if (single) on.clear(); had && !single ? on.delete(t) : on.add(t); draw(); changed(); }, { class: 'tag', 'aria-pressed': String(on.has(t)) })));
+  const draw = () => bar.replaceChildren(...state.settings.tags.map(t => btn(t, () => { const had = on.has(t); if (single) on.clear(); had && !single ? on.delete(t) : on.add(t); draw(); changed(); }, { class: 'tag', 'aria-pressed': String(on.has(t)) })), ...(editable ? [btn('Edit tags', editTags, { class: 'tag edit' })] : []));
   draw(); return bar;
 }
 // Puts one tag on many songs: pick the tag, then tap the songs.
@@ -182,7 +182,7 @@ function editTags() {
     const list = h('div', { class: 'cue-list' }), ideas = h('div', { class: 'tagbar' });
     const add = t => { rows.push({ t }); draw(); if (!t) list.lastElementChild.querySelector('input').focus(); };
     const draw = () => {
-      list.replaceChildren(...rows.map(r => { const input = h('input', { value: r.t, maxlength: 30, placeholder: 'Tag', 'aria-label': 'Tag', autocomplete: 'off', oninput: () => { r.t = input.value; } }); return h('div', { class: 'cue-row' }, input, btn('✕', () => { rows.splice(rows.indexOf(r), 1); draw(); }, { class: 'quiet', 'aria-label': `Remove ${r.t || 'tag'}` })); }));
+      list.replaceChildren(...rows.map(r => { const input = h('input', { value: r.t, maxlength: 30, placeholder: 'Tag', 'aria-label': 'Tag', autocomplete: 'off', oninput: () => { r.t = input.value; } }); return h('div', { class: 'cue-row' }, input, btn('↑', () => { const i = rows.indexOf(r); if (i > 0) { rows.splice(i - 1, 0, ...rows.splice(i, 1)); draw(); } }, { class: 'quiet up', disabled: rows[0] === r, 'aria-label': `Move ${r.t || 'tag'} up` }), btn('✕', () => { rows.splice(rows.indexOf(r), 1); draw(); }, { class: 'quiet', 'aria-label': `Remove ${r.t || 'tag'}` })); }));
       ideas.replaceChildren(...IDEAS.filter(t => !rows.some(r => r.t.trim().toLowerCase() === t.toLowerCase())).map(t => btn('+ ' + t, () => add(t), { class: 'tag' })));
     };
     draw();
@@ -195,7 +195,7 @@ function editTags() {
       } catch (e) { fail("Your tags couldn't be saved.")(e); }
       picked.clear(); close(); render();
     };
-    return [h('p', null, 'Renaming a tag keeps its songs.'), list, ideas, h('div', { class: 'btns' }, btn('Add a tag', () => add(''), { class: 'left' }), btn('Cancel', close), btn('Save', save, { class: 'go' }))];
+    return [h('p', null, 'Add your own, or use the arrows to change the order. Renaming a tag keeps its songs.'), list, ideas, h('div', { class: 'btns' }, btn('Add a tag', () => add(''), { class: 'left' }), btn('Cancel', close), btn('Save', save, { class: 'go' }))];
   });
 }
 
@@ -212,7 +212,7 @@ function libraryScreen() {
   fill();
   return [
     h('div', { class: 'top' }, h('div', null, h('h1', null, 'Library'), h('div', { class: 'sub' }, plural(state.songs.size, 'song'))), state.songs.size ? btn('Tag songs', tagSongs) : null, btn('Import', () => go('import'), { class: 'go' })),
-    state.songs.size ? tagBar(picked, fill) : null,
+    state.songs.size ? tagBar(picked, fill, false, true) : null,
     state.songs.size ? h('input', { type: 'search', class: 'search', placeholder: 'Search title or writer', 'aria-label': 'Search your library', value: query, oninput: e => { query = e.target.value; fill(); } }) : null, list,
   ];
 }

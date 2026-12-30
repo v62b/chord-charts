@@ -421,7 +421,7 @@ function editCues() {
       const input = h('input', { value: r.t, maxlength: 40, placeholder: 'Cue', 'aria-label': 'Cue', autocomplete: 'off', oninput: () => { r.t = input.value; } });
       const dots = h('div', { class: 'dots' }), fill = () => dots.replaceChildren(...names.map(n => btn('', () => { r.c = n; fill(); }, { class: 'dot', style: `--c:${CUE_COLORS[n]}`, 'aria-label': n, 'aria-pressed': String(r.c === n) })));
       fill();
-      return h('div', { class: 'cue-row' }, input, dots, btn('✕', () => { rows.splice(rows.indexOf(r), 1); draw(); }, { class: 'quiet', 'aria-label': `Remove ${r.t || 'cue'}` }));
+      return h('div', { class: 'cue-row' }, input, dots, btn('↑', () => { const i = rows.indexOf(r); if (i > 0) { rows.splice(i - 1, 0, ...rows.splice(i, 1)); draw(); } }, { class: 'quiet up', disabled: rows[0] === r, 'aria-label': `Move ${r.t || 'cue'} up` }), btn('✕', () => { rows.splice(rows.indexOf(r), 1); draw(); }, { class: 'quiet', 'aria-label': `Remove ${r.t || 'cue'}` }));
     };
     const draw = () => list.replaceChildren(...rows.map(row));
     draw();

@@ -4,7 +4,7 @@ import { inkLine, lineMark } from './store.js';
 import { alternates } from './alts.js';
 
 // Soft enough for a dark stage. The pill is a tint of its color, not the full thing.
-export const CUE_COLORS = { green: '#86dba6', teal: '#7fd6d0', blue: '#93bdf5', pink: '#eeaad0', red: '#f29a92', orange: '#f5b183', amber: '#f0d08a', lime: '#c6dc8c', gray: '#c3bfd4' };
+export const CUE_COLORS = { green: '#6cdc97', teal: '#62d6ce', blue: '#7db1f8', pink: '#f194c8', red: '#f5857b', orange: '#f8a269', amber: '#f4cb6c', lime: '#bfde72', gray: '#c3bfd4' };
 // ⊘ means "don't play here". It's drawn, so it's bold and the same size on every device.
 export function stop() {
   const NS = 'http://www.w3.org/2000/svg', el = document.createElementNS(NS, 'svg'), ring = document.createElementNS(NS, 'circle'), bar = document.createElementNS(NS, 'path');

@@ -8,7 +8,7 @@ export const DEFAULTS = {
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
   lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
   cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '⊘', c: 'red' }], cuesAdded: 2,
-  tags: ['CCM', 'Gospel', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual', 'Other language', 'Hymn', 'Christmas', 'Response'], tagsAdded: 2,
+  tags: ['CCM', 'Gospel', 'Hymn', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual', 'Other language', 'Christmas', 'Response'], tagsAdded: 3,
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -73,6 +73,7 @@ function cleanSettings(s) {
     if (lacks('Other language')) out.tags.splice(out.tags.indexOf('Bilingual') + 1 || out.tags.length, 0, 'Other language');
     out.tags.push(...['Hymn', 'Christmas', 'Response'].filter(lacks));
   }
+  if (s && !(s.tagsAdded >= 3) && out.tags.includes('Gospel') && out.tags.includes('Hymn')) { out.tags = out.tags.filter(t => t !== 'Hymn'); out.tags.splice(out.tags.indexOf('Gospel') + 1, 0, 'Hymn'); }
   out.tagsAdded = DEFAULTS.tagsAdded;
   return out;
 }
