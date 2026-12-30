@@ -166,7 +166,7 @@ async function show(at = S.page) {
     ...(original && s.lines.length && !sameKey(key, s.key) ? [h('div', { class: 'hint' }, h('span', null, `This is the original page, still in ${pretty(s.key)}. Your key of ${pretty(key)} shows on the chart.`))] : []),
     view,
     h('div', { class: 'sfoot' },
-      S.locked ? holdToUnlock() : btn('Lock', () => { S.locked = true; S.noting = false; stay(); }, { 'aria-label': 'Stage lock' }),
+      S.locked ? holdToUnlock() : btn('Lock', () => { S.locked = true; S.noting = false; stay(); toast('Locked, so stray taps do nothing. Swipes and the pedal still turn pages.'); }, { 'aria-label': 'Stage lock' }),
       s.original && s.lines.length ? btn(original ? 'Back to chart' : 'Original', () => { S.original = !S.original; S.noting = false; show(0); }, { 'aria-pressed': String(original), ...tools }) : null,
       h('span', { class: 'pg' }),
       h('span', { class: 'next' }, S.set ? (nextSong ? ['Next: ', h('b', null, nextSong.title), curKey(S.i + 1) ? ` in ${pretty(curKey(S.i + 1))}` : ''] : 'Last song') : '')),
@@ -267,12 +267,26 @@ function more() {
 }
 
 function holdToUnlock() {
-  let t; const b = btn('Locked. Hold to unlock', null, { 'aria-pressed': 'true' });
-  const stop = () => clearTimeout(t);
-  b.addEventListener('pointerdown', () => { t = setTimeout(() => { S.locked = false; stay(); }, 700); });
-  for (const e of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(e, stop);
+  let t; const b = btn(h('span', null, 'Locked. Hold to unlock'), null, { class: 'unlock', 'aria-pressed': 'true' });
+  const stop = () => { clearTimeout(t); b.classList.remove('holding'); };
+  b.addEventListener('pointerdown', e => {
+    stop(); b.setPointerCapture?.(e.pointerId); b.classList.add('holding');   // a finger that drifts while holding still counts
+    t = setTimeout(() => { b.classList.remove('holding'); if (!S) return; S.locked = false; stay(); toast('Unlocked'); }, 600);
+  });
+  b.addEventListener('pointerup', () => { if (b.classList.contains('holding')) sayLocked(); stop(); });
+  b.addEventListener('pointercancel', stop);
+  // Keeps iPadOS from starting its own long-press, and from "clicking" the Lock button that takes this one's place.
+  b.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  b.addEventListener('contextmenu', e => e.preventDefault());
   return b;
 }
+// Tapping a dimmed button says why nothing happened, and points at the way out.
+function sayLocked() {
+  toast('The screen is locked. Press and hold the button at the bottom left to unlock it.');
+  const b = root.querySelector('.unlock');
+  if (b) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); }
+}
+root.addEventListener('click', e => { if (S?.locked && e.target.closest('.shead, .sfoot') && !e.target.closest('.unlock')) sayLocked(); }, true);
 
 /* ---------- Turning pages ---------- */
 

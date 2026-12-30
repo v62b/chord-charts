@@ -3,7 +3,7 @@
 :root {
   --chord: #b3a1ff; --section: #7f9cff; --note: #ffce63; --accent: #6d55e6; --btn: #1c1833; --row: #251c57;
   --dim: #9d98b8; --line: #262140; --ok: #7be0b0; --bad: #ff9d9d; --text: #fff;
-  --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
+  --st: calc(env(safe-area-inset-top, 0px) + min(24px, env(safe-area-inset-top, 0px))); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -84,6 +84,14 @@ label > * { margin-top: 6px; color: var(--text); }
 .sfoot { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 5px 22px 5px 12px; color: var(--dim); min-height: 56px; }
 .sfoot button { background: none; color: var(--dim); font-weight: 500; padding: 0 12px; }
 .sfoot button[aria-pressed=true] { color: var(--chord); }
+.locked .sfoot button:disabled { opacity: .4; pointer-events: none; }
+.sfoot .unlock { position: relative; overflow: hidden; touch-action: none; background: #3b2f86; color: #fff; font-weight: 600; padding: 0 18px; }
+.sfoot button.unlock[aria-pressed=true] { color: #fff; }
+.unlock::before { content: ''; position: absolute; inset: 0; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.unlock.holding::before { transform: none; transition: transform .6s linear; }
+.unlock span { position: relative; }
+.unlock.nudge { animation: nudge .5s 2; }
+@keyframes nudge { 50% { box-shadow: 0 0 0 4px var(--chord); } }
 .sfoot .pg { flex: 1; text-align: center; white-space: nowrap; }
 .sfoot .next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 45%; }
 .sfoot .next b { color: #e9e6f5; font-weight: 700; }
