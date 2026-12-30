@@ -76,7 +76,7 @@ function lineEl(l, i, from, to) {
     }
   }
   el.append(body);
-  if (l.note) el.append(h('div', { class: 'nt' }, l.note));
+  if (l.note) { el.classList.add('noted'); el.append(h('div', { class: 'nt' }, l.note)); }
   return el;
 }
 
