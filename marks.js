@@ -12,7 +12,7 @@ export function stop() {
   for (const [k, v] of [['cx', 12], ['cy', 12], ['r', 9.5]]) ring.setAttribute(k, v);
   bar.setAttribute('d', 'M5.3 5.3 18.7 18.7'); el.append(ring, bar); return el;
 }
-export const cueEl = (q, tag = 'div') => h(tag, { class: 'cue', style: `--q:${CUE_COLORS[q.c] || CUE_COLORS.gray}` }, q.t.split(/([⊘🚫])/u).filter(Boolean).map(t => /[⊘🚫]/u.test(t) ? stop() : t));
+export const cueEl = (q, tag = 'div') => h(tag, { class: 'cue', style: `--q:${CUE_COLORS[q.c] || CUE_COLORS.gray}` }, q.t.split(/([⊘🚫])/u).filter(t => t.trim()).map(t => /[⊘🚫]/u.test(t) ? stop() : h('span', null, t.trim())));
 
 const chordsOf = l => l.type === 'lyric' ? l.chords.map(c => c.sym) : l.type === 'chords' ? l.items.filter(x => x.c).map(x => x.c) : [];
 // Which chord a mark means now: the same one, or the nearest with its name if chords were added around it.

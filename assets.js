@@ -1,5 +1,5 @@
 self.APP = {
- "version": "e7f9840bd2",
+ "version": "d7a90d2403",
  "assets": [
   "./",
   "assets.js",
