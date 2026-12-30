@@ -159,7 +159,7 @@ function assemble(rows, { header }) {
     if (prev && !prev.blank && prev.page === r.page && prev.col === r.col && r.y - prev.y > r.gapAt && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
     if (prev && prev.page !== r.page && isSection(s) && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
     if (r.bracket) { lines.push(r.bracket); continue; }
-    if (isSection(s)) { lines.push({ type: 'section', text: s.replace(/^[\[(](.*)[\])]:?$/, '$1').replace(/:$/, '') }); continue; }
+    if (isSection(s)) { lines.push({ type: 'section', text: s.replace(/^[\[(](.*)[\])]:?$/, '$1').replace(/:$/, '').replace(/^([a-z-]{4,})(\d+[a-d]?)$/i, '$1 $2') }); continue; }
     const k = sectionLead(r);
     if (k) {
       lines.push({ type: 'section', text: r.words.slice(0, k).map(w => w.t).join(' ').replace(/:$/, '') });

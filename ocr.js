@@ -1,6 +1,6 @@
 // Reads a picture of a chart. Everything runs on the device, using Tesseract compiled for the browser.
 import { loosen, marksOf } from './rows.js';
-import { mightBeChords, looksLikeChords, settle, apart, commonChords, keyFrom, cleanLyric, readings } from './ocr-fix.js';
+import { mightBeChords, looksLikeChords, settle, apart, commonChords, strangeness, keyFrom, cleanLyric, readings } from './ocr-fix.js';
 
 const here = p => new URL(p, import.meta.url).href;
 let boot;
@@ -65,7 +65,7 @@ function areas(ink) {
     for (let x = c; x < W; x += 2) if (ink.at(x, y)) { right++; const k = Math.round(x / 12); flush.set(k, (flush.get(k) || 0) + 1); break; }
   }
   // A real second column has plenty in it, and its lines share a left edge.
-  if (right < left * 0.2 || right * step < H * 0.06 || Math.max(...[...flush].map(([k, n]) => n + (flush.get(k + 1) || 0))) < right * 0.25) return all;
+  if (right < left * 0.2 || right * step < H * 0.075 || Math.max(...[...flush].map(([k, n]) => n + (flush.get(k + 1) || 0))) < right * 0.4) return all;
   return [{ x: 0, y: 0, w: W, h: y0 }, { x: 0, y: y0, w: c, h: y1 - y0 }, { x: c, y: y0, w: W - c, h: y1 - y0 }, { x: 0, y: y1, w: W, h: H - y1 }].filter(a => a.h > 30);
 }
 function cut(canvas, a) {
@@ -186,7 +186,7 @@ function print(ink, b) {
 }
 // Drawing a chord and comparing it with the page is the best check there is. Different builds of the same letters are close enough.
 const FACES = ['Arial, Helvetica, "Liberation Sans"', 'Inter', 'Verdana, "DejaVu Sans"', '"Times New Roman", "Liberation Serif"', '"Courier New", "Liberation Mono"', 'Calibri, Carlito, "Gill Sans"', '"Trebuchet MS", "Avenir Next"', 'Georgia'];
-const STYLES = FACES.flatMap(f => [700, 400].map(w => ({ f, w, made: new Map() })));
+const STYLES = FACES.flatMap(f => [700, 400].flatMap(w => [false, true].map(signs => ({ f, w, signs, made: new Map() }))));
 const pad2 = 20;
 let easel;
 function drawn(sym, style) {
@@ -195,7 +195,7 @@ function drawn(sym, style) {
   easel ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const px = 64, font = n => `${style.w} ${n}px ${style.f}`;
   easel.canvas.width = 460; easel.canvas.height = 130;
-  easel.fillStyle = '#fff'; easel.fillRect(0, 0, 460, 130); easel.fillStyle = '#000'; easel.font = font(px); easel.fillText(sym, pad2, 90);
+  easel.fillStyle = '#fff'; easel.fillRect(0, 0, 460, 130); easel.fillStyle = '#000'; easel.font = font(px); easel.fillText(style.signs ? sym.replace(/#/g, '♯').replace(/(?<=[A-G])b/g, '♭') : sym, pad2, 90);
   const { data } = easel.getImageData(0, 0, 460, 130), ink = { at: (i, j) => i >= 0 && j >= 0 && i < 460 && j < 130 && data[(j * 460 + i) * 4] < 150 };
   let x0 = 460, x1 = 0, y0 = 130, y1 = 0;
   for (let j = 0; j < 130; j++) for (let i = 0; i < 460; i++) if (ink.at(i, j)) { if (i < x0) x0 = i; if (i >= x1) x1 = i + 1; if (j < y0) y0 = j; if (j >= y1) y1 = j + 1; }
@@ -244,6 +244,8 @@ function overlooked(ink, words, em) {
 }
 
 const isBar = (b, em) => /^[|\[\]!lI1:]{1,2}$/.test(b.t) && b.x1 - b.x < em * 0.3, isMark = b => /^(\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?n\.?c\.?\)?|[-–—.]+)$/i.test(b.t);
+// F and F#, or Bbm and Bm: the same chord but for a sharp or flat, which is the easiest part to lose.
+const signOnly = (a, b) => a.replace(/(?<=[A-G])[#b]/g, '') === b.replace(/(?<=[A-G])[#b]/g, '');
 // Returns { width, height, items } in the same shape a text PDF gives, so both go through the same chart builder.
 export async function readPicture(picture) {
   let ink = inkOf(picture), places = areas(ink); const lines = [];
@@ -258,8 +260,15 @@ export async function readPicture(picture) {
     if (!mightBeChords(l.words)) return false;
     const spots = chop(ink, l.words, skew, body);
     if (!spots.length) return false;
-    for (const b of spots) {
+    for (let i = 0; i < spots.length; i++) {
+      let b = spots[i];
       b.flat = flatten(canvas, ink, b); b.tries = await readSpot(canvas, b);
+      // A loosely spaced "Ab 13" is one chord.
+      const p = spots[i - 1];
+      if (p && b.x - p.x1 < body * 0.6 && b.tries.every(t => /^(6|7|9|11|13)$/.test(t.t)) && p.tries.some(t => /^[A-G]/.test(t.t))) {
+        spots.splice(i - 1, 2, b = { ...b, x: p.x, top: Math.min(p.top, b.top), bottom: Math.max(p.bottom, b.bottom), ink: p.ink + b.ink }); i--;
+        b.flat = flatten(canvas, ink, b); b.tries = await readSpot(canvas, b);
+      }
       // The page pass gets a vote too, when it saw exactly this one mark as one word.
       const over = l.words.filter(w => Math.min(w.x1, b.x1) - Math.max(w.x, b.x) > 3);
       if (!b.flat && over.length === 1 && spots.filter(o => Math.min(over[0].x1, o.x1) - Math.max(over[0].x, o.x) > 3).length === 1) b.tries.push({ t: over[0].t, conf: over[0].conf });
@@ -304,8 +313,10 @@ export async function readPicture(picture) {
   for (const l of rows) l.spots = l.spots.flatMap(b => {
     b.got = settle(b.tries, key);
     const k = b.like;
-    if (k && b.got && k.sym === b.got.sym && (k.d < 0.24 || (b.got.firm >= 0.5 && k.gap > 0.005))) b.got.unsure = false;
-    else if (k && !(b.got?.firm >= 0.25 && k.sym[0] !== b.got.sym[0] && !(k.d < 0.2 && k.gap > 0.08)) && k.d < 0.3 && k.gap > 0.015 && ((k.gap > 0.08 && k.d < 0.2 && (k.read || b.tries.length < 3) && !(b.got?.firm === 1)) || (b.got?.unsure !== false && !(b.got?.firm >= 0.6)))) b.got = { sym: k.sym, cost: 0, firm: 0.6, unsure: !(k.d < 0.24 && ((k.read && k.gap > 0.03) || k.gap > 0.07)) };
+    // Nobody saw a clear sharp or flat, and the drawn chord says it is the other one, which also suits the key.
+    if (k && b.got && k.d < 0.5 && k.gap > 0.03 && k.sym !== b.got.sym && signOnly(k.sym, b.got.sym) && !b.tries.some(t => t.t.includes('#')) && strangeness(k.sym, key) < strangeness(b.got.sym, key)) b.got = { ...b.got, sym: k.sym, unsure: k.gap < 0.05 };
+    else if (k && b.got && k.sym === b.got.sym && (k.d < 0.24 || (b.got.firm >= 0.5 && k.gap > 0.005) || (k.d < 0.4 && k.gap > 0.05))) b.got.unsure = false;
+    else if (k && !(b.got?.firm >= 0.25 && k.sym[0] !== b.got.sym[0] && !(k.d < 0.2 && k.gap > 0.08)) && k.d < 0.3 && k.gap > 0.015 && (((k.d < 0.15 && k.gap > 0.04 && b.got && strangeness(k.sym, key) < strangeness(b.got.sym, key)) || (k.gap > 0.08 && ((k.d < 0.2 && (k.read || b.tries.length < 3) && !(b.got?.firm === 1)) || (k.d < 0.3 && b.got && signOnly(k.sym, b.got.sym) && strangeness(k.sym, key) < strangeness(b.got.sym, key))))) || (b.got?.unsure !== false && !(b.got?.firm >= 0.6)))) b.got = { sym: k.sym, cost: 0, firm: 0.6, unsure: !(k.d < 0.24 && ((k.read && k.gap > 0.03) || k.gap > 0.07)) };
     if (b.got && b.got.cost <= 1) return [b];
     const two = b.tries.map(t => apart(t.t)).find(Boolean);
     if (!two) return [b];
@@ -314,7 +325,7 @@ export async function readPicture(picture) {
   });
   // A chord that was clear somewhere on the page, and is most likely here too, needs no second opinion.
   const clear = new Set(rows.flatMap(l => l.spots).filter(b => b.got && !b.got.unsure).map(b => b.got.sym));
-  for (const l of rows) for (const b of l.spots) if (b.got?.unsure && b.got.firm >= 0.5 && clear.has(b.got.sym)) b.got.unsure = false;
+  for (const l of rows) for (const b of l.spots) if (b.got?.unsure && clear.has(b.got.sym) && (b.got.firm >= 0.5 || (strangeness(b.got.sym, key) < 0.5 && (b.got.firm > 0 || b.like?.sym === b.got.sym)))) b.got.unsure = false;
   for (const l of kept) {
     const size = sizeOf(l.words) || body;
     if (!l.spots) { l.words.forEach((w, i) => put(w, cleanLyric(w.t, i, l.words), size, { area: l.area })); continue; }
