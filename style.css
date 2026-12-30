@@ -240,6 +240,6 @@ label > * { margin-top: 6px; color: var(--text); }
 .rtools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; } .sheet .lab { clear: both; }
 .rsaved { display: grid; gap: 7px; max-height: 196px; overflow-y: auto; } .rsaved > div { display: flex; gap: 4px; } .rpick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; justify-content: space-between; text-align: left; min-height: 52px; } .rpick .rh { --fs: 20px; } .rpick span { overflow: hidden; text-overflow: ellipsis; }
 .rname { display: flex; gap: 10px; margin-top: 10px; } .sheet .rname input { flex: 1; min-width: 0; margin: 0; }
-.rh.steady { font-size: calc(var(--fs) * .78); align-items: center; flex-wrap: nowrap; gap: .42em; font-weight: 700; white-space: nowrap; } .rh.steady .score { font-size: 1.35em; flex: none; } .rh.steady span { text-box: trim-both cap alphabetic; }
+.rh.steady { font-size: calc(var(--fs) * .8); min-height: 1.5em; padding: 0 .55em; border-radius: .5em; background: #2a2547; border: 1.5px solid #8f86bd; align-items: center; flex-wrap: nowrap; gap: .42em; font-weight: 700; white-space: nowrap; } .rh.steady .score { font-size: 1.2em; flex: none; } .rh.steady span { text-box: trim-both cap alphabetic; }
 .cue .arrow { flex: none; display: block; width: .84em; height: 1em; fill: none; stroke: currentColor; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
 .rpicks button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 13px; font-size: 16px; } .rpicks .score { font-size: 24px; }

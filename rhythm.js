@@ -145,11 +145,11 @@ function notes(p, m) {
 export function noteIcon(n, many) {
   const count = many && n < 4 ? 4 / n : 1, { g } = score(Array.from({ length: count }, () => ({ n, kind: 'x', beat: 0 })));
   if (n < 16) return framed(g, count > 1 ? WIDE[n] * (count - 1) + 2.2 : n < 4 ? 2.9 : 2.2);
-  const el = make('svg', { viewBox: '-.15 -1.3 2 2.6', class: 'score', 'aria-hidden': 'true', style: `width:${2 / 2.6}em;height:1em` }); el.append(g); return el;
+  const el = make('svg', { viewBox: '-.1 -.85 1.9 1.7', class: 'score', 'aria-hidden': 'true', style: `width:${1.9 / 1.7}em;height:1em` }); el.append(g); return el;
 }
 
 // The same note over and over, which is what most sections want. It only needs its name.
-export const STEADY = [[16, 'Whole notes', 'Whole'], [8, 'Half notes', 'Half'], [4, 'Quarters', 'Quarters'], [2, '8ths', '8ths'], [1, '16ths', '16ths']];
+export const STEADY = [[16, 'Whole', 'Whole'], [8, 'Half', 'Half'], [4, 'Quarters', 'Quarters'], [2, '8ths', '8ths'], [1, '16ths', '16ths']];
 export const steadyFor = (n, sig) => { const { bar } = meter(sig); return fillWith(bar, n === 16 ? bar : n, 'x'); };
 const steadyOf = q => STEADY.find(([n]) => { const one = steadyFor(n, q.sig); return q.p === one || q.p === one + one; });
 
