@@ -7,7 +7,7 @@ export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
   lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
-  cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }],
+  cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '⊘', c: 'red' }], cuesAdded: 2,
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -63,6 +63,9 @@ function cleanSettings(s) {
   const out = { ...DEFAULTS };
   for (const k in DEFAULTS) if (typeof s?.[k] === typeof DEFAULTS[k] && Array.isArray(s[k]) === Array.isArray(DEFAULTS[k])) out[k] = s[k];
   out.cues = arr(out.cues).map(q => ({ t: str(q?.t, 40).trim(), c: str(q?.c, 10) })).filter(q => q.t).slice(0, 40);
+  // Starter cues that came later are added once to a list saved before them.
+  if (s && !(s.cuesAdded >= 2)) for (const q of DEFAULTS.cues.slice(-3)) if (!out.cues.some(o => o.t.toLowerCase() === q.t.toLowerCase())) out.cues.push({ ...q });
+  out.cuesAdded = DEFAULTS.cuesAdded;
   return out;
 }
 

@@ -436,7 +436,7 @@ function editCues() {
       } catch { toast("Your cues couldn't be saved. Your iPad's storage may be full."); }
       if (S) stay();
     };
-    return [h('p', null, 'Changing a cue also changes it where you\'ve already placed it. Removing one leaves those alone.'), list,
+    return [h('p', null, 'Changing a cue also changes it where you\'ve already placed it. Removing one leaves those alone. ⊘ means don\'t play, and you can put words after it.'), list,
       h('div', { class: 'btns' }, btn('Add a cue', () => { rows.push({ t: '', c: names[rows.length % names.length] }); draw(); list.lastElementChild.querySelector('input').focus(); }, { class: 'left' }), btn('Cancel', close), btn('Save', save, { class: 'go' }))];
   });
 }

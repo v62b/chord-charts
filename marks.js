@@ -4,8 +4,15 @@ import { inkLine, lineMark } from './store.js';
 import { alternates } from './alts.js';
 
 // Soft enough for a dark stage. The pill is a tint of its color, not the full thing.
-export const CUE_COLORS = { green: '#86dba6', teal: '#7fd6d0', blue: '#93bdf5', pink: '#eeaad0', red: '#f29a92', orange: '#f5b183', amber: '#f0d08a', gray: '#c3bfd4' };
-export const cueEl = (q, tag = 'div') => h(tag, { class: 'cue', style: `--q:${CUE_COLORS[q.c] || CUE_COLORS.gray}` }, q.t);
+export const CUE_COLORS = { green: '#86dba6', teal: '#7fd6d0', blue: '#93bdf5', pink: '#eeaad0', red: '#f29a92', orange: '#f5b183', amber: '#f0d08a', lime: '#c6dc8c', gray: '#c3bfd4' };
+// ⊘ means "don't play here". It's drawn, so it's bold and the same size on every device.
+function stop() {
+  const NS = 'http://www.w3.org/2000/svg', el = document.createElementNS(NS, 'svg'), ring = document.createElementNS(NS, 'circle'), bar = document.createElementNS(NS, 'path');
+  el.setAttribute('viewBox', '0 0 24 24'); el.setAttribute('class', 'stop'); el.setAttribute('role', 'img'); el.setAttribute('aria-label', "Don't play");
+  for (const [k, v] of [['cx', 12], ['cy', 12], ['r', 9.5]]) ring.setAttribute(k, v);
+  bar.setAttribute('d', 'M5.3 5.3 18.7 18.7'); el.append(ring, bar); return el;
+}
+export const cueEl = (q, tag = 'div') => h(tag, { class: 'cue', style: `--q:${CUE_COLORS[q.c] || CUE_COLORS.gray}` }, q.t.split(/([⊘🚫])/u).filter(Boolean).map(t => /[⊘🚫]/u.test(t) ? stop() : t));
 
 const chordsOf = l => l.type === 'lyric' ? l.chords.map(c => c.sym) : l.type === 'chords' ? l.items.filter(x => x.c).map(x => x.c) : [];
 // Which chord a mark means now: the same one, or the nearest with its name if chords were added around it.
