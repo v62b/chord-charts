@@ -1,5 +1,5 @@
 self.APP = {
- "version": "7ab4b905b8",
+ "version": "e665e1010f",
  "assets": [
   "./",
   "assets.js",
@@ -31,6 +31,7 @@ self.APP = {
   "stage.js",
   "store.js",
   "style.css",
+  "tags.js",
   "ui.js",
   "vendor/ocr/core.js",
   "vendor/ocr/eng.traineddata.gz",

@@ -8,6 +8,7 @@ export const DEFAULTS = {
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
   lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
   cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '⊘', c: 'red' }], cuesAdded: 2,
+  tags: ['CCM', 'Gospel', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual'],
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -28,12 +29,13 @@ function cleanLine(l) {
   }
   return { type: 'gap' };
 }
+const cleanTags = list => [...new Set(arr(list).map(t => str(t, 30).trim()).filter(Boolean))].slice(0, 60);
 // Everything that enters the library passes through here, including restored backups.
 const cleanCapo = n => Number.isInteger(n) && n > 0 && n <= TOP_CAPO ? n : 0;
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(), ...cleanInk(s.ink),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(), tags: cleanTags(s.tags), notTags: cleanTags(s.notTags), ...cleanInk(s.ink),
 });
 // Drawings: at is the line they were made on, line what it said, w the word they're measured from; or pg, an original page. A highlight runs from word w to word to. See ink.js.
 const cleanInk = list => {
@@ -65,7 +67,7 @@ function cleanSettings(s) {
   out.cues = arr(out.cues).map(q => ({ t: str(q?.t, 40).trim(), c: str(q?.c, 10) })).filter(q => q.t).slice(0, 40);
   // Starter cues that came later are added once to a list saved before them.
   if (s && !(s.cuesAdded >= 2)) for (const q of DEFAULTS.cues.slice(-3)) if (!out.cues.some(o => o.t.toLowerCase() === q.t.toLowerCase())) out.cues.push({ ...q });
-  out.cuesAdded = DEFAULTS.cuesAdded;
+  out.cuesAdded = DEFAULTS.cuesAdded; out.tags = cleanTags(out.tags);
   return out;
 }
 

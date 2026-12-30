@@ -49,7 +49,11 @@ input, textarea, select { background: #120f26; border: 1px solid #39316a; border
 input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); min-height: 44px; }
 label { display: block; margin-bottom: 16px; color: var(--dim); font-size: 15px; }
 label > * { margin-top: 6px; color: var(--text); }
-.search { margin-bottom: 18px; }
+.search { margin-bottom: 18px; display: block; }
+.cue-list + .tagbar { margin-top: 14px; }
+.tagbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; } .tagbar .tag { min-height: 42px; padding: 0 15px; font-size: 16px; font-weight: 550; border-radius: 21px; background: #1b1638; color: #cfc6f5; border: 1px solid #39316a; }
+.tagbar .tag[aria-pressed=true] { background: var(--accent); color: #fff; border-color: transparent; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; } .tags i { font-style: normal; font-size: 13px; color: #b9b0dd; background: #1f1940; border-radius: 9px; padding: 2px 9px; }
 .group { border-top: 1px solid var(--line); padding: 22px 0; }
 .group h2 { font-size: 21px; margin-bottom: 6px; }
 .group p { color: var(--dim); margin-bottom: 14px; max-width: 62ch; }
