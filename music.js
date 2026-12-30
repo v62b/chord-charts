@@ -18,9 +18,15 @@ const QUAL = '(?:maj|min|dim|aug|sus|add|no|omit|alt|M|m|°|º|o(?=7)|ø|Δ|\\+|
 const CHORD = new RegExp(`^([A-G][#b]?)(${QUAL}(?:/9)?)(?:/([A-G][#b]?))?$`);
 const BASS_ONLY = /^\/([A-G][#b]?)$/;
 
+// True for "(D(4))", whose first bracket closes at the very end, but not for "(4)(2)".
+function wrapped(s) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) { if ('(['.includes(s[i])) depth++; else if (')]'.includes(s[i]) && --depth === 0) return i === s.length - 1; }
+  return false;
+}
 export function parseChord(raw) {
   let s = plain(raw), open = '', close = '';
-  if (/^[(\[].*[)\]]$/.test(s) && !/^\([^)]*\)[^)]*\)$/.test(s)) { open = s[0]; close = s.at(-1); s = s.slice(1, -1); }
+  if (/^[(\[].*[)\]]$/.test(s) && wrapped(s)) { open = s[0]; close = s.at(-1); s = s.slice(1, -1); }
   let m = CHORD.exec(s);
   if (m) return { root: m[1], qual: m[2], bass: m[3] || '', open, close };
   m = BASS_ONLY.exec(s);

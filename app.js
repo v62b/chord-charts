@@ -2,7 +2,7 @@ import { h, btn, sheet, toast, confirmSheet } from './ui.js';
 import * as store from './store.js';
 import { state, saveSong, saveSet, saveSettings, uid, noteCount, unsureCount } from './store.js';
 import * as db from './db.js';
-import { readChart, stopReader, openPdf, READER } from './pdf.js';
+import { readChart, stopReader, openPdf, READER, PICTURES } from './pdf.js';
 import { driveId, driveKeyIn, listDrive, getDrive, DriveError } from './drive.js';
 import { parseText, toText } from './parse.js';
 import { MAJOR_KEYS, MINOR_KEYS, sameKey, pretty, parseKey } from './music.js';
@@ -317,7 +317,7 @@ function driveBox() {
 }
 // Songs imported before the app could read pictures, or where reading failed.
 const pictures = () => songs().filter(s => s.original && !s.lines.length);
-const outdated = () => songs().filter(s => s.original && s.lines.length && s.reader < READER && (s.scanned || dotted(s) || PLANNING.test(s.title) || s.credits.some(c => /^\(C\) /.test(c))));
+const outdated = () => songs().filter(s => s.original && s.lines.length && (s.scanned ? s.reader < PICTURES : s.reader < READER) && (s.scanned || s.credits.some(c => /\b(?:ccli|songselect)\b/i.test(c)) || dotted(s) || PLANNING.test(s.title) || s.credits.some(c => /^\(C\) /.test(c))));
 // Planning Center puts dots where other charts have spaces. Charts read before the app knew that are full of them.
 const dotted = s => s.lines.filter(l => /[^\s.]\.+[^\s.]+\.+[^\s.]/.test(l.text || '') && !/[^\s.] +[^\s.]/.test(l.text)).length > 2;
 const PLANNING = /\[[^\]]*\bbpm\b[^\]]*\]$/i;

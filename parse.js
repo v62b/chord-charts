@@ -13,7 +13,7 @@ const SECTION_NAMES = 'verse|chorus|pre-?\\s?chorus|post-?\\s?chorus|bridge|intr
 const SECTION = new RegExp(`^[\\[(]?(?:(?:last|final|half|repeat)\\s+)?(?:${SECTION_NAMES})(?:\\s*\\d+\\s*[a-d]?|\\s+[a-d])?(?:\\s*[-–/&,]\\s*\\d+)*(?:\\s*[-–:]?\\s*(?:\\([^)]*\\)|x\\s?\\d+|\\d+\\s?x))?[\\])]?\\s*:?$`, 'i');
 // Short labels such as "V1" need a digit, or "C" the chord would read as a section.
 const SHORT = /^[\[(]?(?:v|c|b|pc)[\])]?:?$/i;
-const isSection = s => SECTION.test(s) && !SHORT.test(s) && !s.trim().split(/\s+/).every(w => parseChord(w));   // "C C" is two chords, not chorus C
+const isSection = s => (SECTION.test(s) || (/\s[\/&+]\s/.test(s) && s.split(/\s+[\/&+]\s+/).every(p => isSection(p)))) && !SHORT.test(s) && !/^[bc]\s*\((?:\d+\s?x|x\s?\d+)\)$/i.test(s) && !s.trim().split(/\s+/).every(w => parseChord(w));   // "C C" is two chords, not chorus C
 
 const MARK = /^(?:[|:.\/%\-–—~*,()\[\]\\•·]+|\(?x\s?\d+\)?|\(?\d+\s?x\)?|\(?N\.?\s?C\.?\)?|\(.*\)|\(?(?:hold|repeat|times?|rit\.?|\d+)\)?)$/i;
 const CREDIT = /^(?:ccli\b|©|\(c\)\s|copyright\b|for use solely|note: reproduction|all rights reserved|www\.ccli|used by permission|public domain\b|.*songselect.*terms|.*\bccli license\b)/i;
@@ -27,8 +27,23 @@ const cw = c => W[c] ?? 556;
 
 const isChordWord = t => !!parseChord(t);
 
-function chordRow(words) {
+const NO_CHORD = /^\(?N\.?\s?C\.?\)?$/i;
+// "(To Br.)" and "(Last x)" among the chords are one remark each, not two words of a lyric.
+function joinRemarks(words) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    let j = i;
+    if (/^\([^)]*$/.test(words[i].t)) { while (j < words.length && j - i < 6 && !/\)$/.test(words[j].t)) j++; if (j >= words.length || j - i >= 6) j = i; }
+    if (j === i) { out.push(words[i]); continue; }
+    const part = words.slice(i, j + 1);
+    out.push({ ...words[i], t: part.map(w => w.t).join(' '), x1: words[j].x1, cx: part.flatMap((w, k) => k ? [part[k - 1].x1, ...w.cx] : w.cx) }); i = j;
+  }
+  return out;
+}
+function chordRow(all) {
   let chords = 0;
+  const words = joinRemarks(all);
+  if (words.some(w => NO_CHORD.test(w.t)) && words.every(w => NO_CHORD.test(w.t) || MARK.test(w.t))) return true;
   for (const w of words) {
     if (isChordWord(w.t)) chords++;
     // "G-D-Em" and "|G" style runs
@@ -41,7 +56,7 @@ function splitRun(w) {
   while ((m = re.exec(w.t))) parts.push({ t: m[0], x: w.cx[m.index], cx: w.cx.slice(m.index, m.index + m[0].length), x1: w.cx[m.index + m[0].length] ?? w.x1 });
   return parts.length > 1 && parts.every(p => isChordWord(p.t) || MARK.test(p.t)) ? parts : null;
 }
-const chordParts = words => words.flatMap(w => isChordWord(w.t) || MARK.test(w.t) ? [w] : splitRun(w) || [w]);
+const chordParts = words => joinRemarks(words).flatMap(w => isChordWord(w.t) || MARK.test(w.t) ? [w] : splitRun(w) || [w]);
 
 function placeChords(parts, row) {
   const cx = [], first = row.words[0];
@@ -56,7 +71,7 @@ function placeChords(parts, row) {
   let end = row.words.at(-1).x1;
   const chords = [];
   for (const p of parts) {
-    if (!isChordWord(p.t)) { if (/[a-z]/i.test(p.t)) chords.push({ pos: 0, sym: p.t, x: p.x, mark: true }); continue; }
+    if (!isChordWord(p.t)) { if (/[a-z\d]/i.test(p.t)) chords.push({ pos: 0, sym: p.t, x: p.x, mark: true }); continue; }
     chords.push({ sym: p.t, x: p.x, x1: p.x1, unsure: p.unsure });
   }
   let last = -1;
@@ -91,9 +106,11 @@ const chordsOnly = parts => ({ type: 'chords', items: parts.map(p => isChordWord
 function assemble(rows, { header }) {
   const meta = { title: '', artist: '', key: '', tempo: '', time: '', credits: [] };
   const text = r => r.words.map(w => w.t).join(' ');
+  let first = '';
   const readMeta = s => {
     let hit = false, m;
-    if ((m = KEY.exec(s)) && parseKey(m[1])) { if (!meta.key) meta.key = parseKey(m[1]).name; hit = true; }
+    // "original key: C#" is the recording's key. The chart's own key, wherever it's printed, comes first.
+    if ((m = KEY.exec(s)) && parseKey(m[1])) { if (/^original/i.test(m[0])) first ||= parseKey(m[1]).name; else meta.key ||= parseKey(m[1]).name; hit = true; }
     if ((m = TEMPO.exec(s))) { meta.tempo ||= m[1] || m[2]; hit = true; }
     if ((m = TIME.exec(s))) { meta.time ||= m[1]; hit = true; }
     return hit;
@@ -110,12 +127,14 @@ function assemble(rows, { header }) {
   }
   function readMetaCredit(s) { if (!meta.credits.includes(s) && !/^(page\s*)?\d+(\s*(\/|of)\s*\d+)?$/i.test(s)) meta.credits.push(s); }
 
+  // "(first time a cappella)" printed beside and just above a section name belongs to that section.
+  const lead = (r, next) => next && !next.blank && !r.blank && next.page === r.page && /^\([^()]+\)$/.test(text(r)) && !chordRow(r.words) && isSection(text(next)) && next.y - r.y < 1.6 * next.size && r.words[0].x > next.words.at(-1).x1 - 2;
   if (header) {
     let end = body.findIndex(r => isSection(text(r)) || sectionLead(r) || chordRow(r.words));
     if (end < 0) end = Math.min(body.length, 4);
     const head = body.slice(0, end).filter(r => r.page === body[0]?.page);
     const titleSize = Math.max(0, ...head.filter(r => !KEY.test(text(r)) || head.length === 1).map(r => r.size));
-    const names = [];
+    const names = []; let kept = [];
     let titling = true;
     for (const r of head) {
       let s = text(r);
@@ -129,18 +148,22 @@ function assemble(rows, { header }) {
       if (meta.title && s.includes(',') && s.split(/\s*,\s*/).every(p => isSection(p) || /^(?:v|c|b|p|pc|t|e|i|o|inst|int|tag|br|ch|pre|misc)\s*\d*[a-d]?(?:\s*x\s*\d+)?$/i.test(p))) { order = s; titling = false; continue; }
       if (titling && r.size >= titleSize - 0.5 && (!meta.title || r.size > (head.at(-1).size + 1))) { meta.title = (meta.title + ' ' + s).trim(); continue; }
       if (meta.title) titling = false;
-      if (!readMeta(s)) names.push(s);
+      if (readMeta(s) || /^\((?:based on|as (?:published|recorded|performed)|arr)/i.test(s)) continue;
+      if (r === head.at(-1) && lead(r, body[end])) { kept = [r]; continue; }
+      names.push(s);
     }
     meta.title = meta.title.replace(/\s*[-–\[(]\s*[A-G][#b♯♭]?m?\s*[)\]]?\s*$/, m => { if (!meta.key && parseKey(m.replace(/[^A-G#b♯♭m]/g, ''))) { meta.key = parseKey(m.replace(/[^A-G#b♯♭m]/g, '')).name; return ''; } return m; });
     meta.artist = names.slice(0, 2).join(' · ');
-    body = body.slice(head.length);
+    body = [...kept, ...body.slice(head.length)];
     const title = meta.title.toLowerCase();
-    body = body.filter(r => {
+    // The song's name again at the top of a later page, such as "Praise - 2". A lyric that only starts with it stays.
+    const again = s => title && s.toLowerCase().startsWith(title) && /^\s*(?:$|[-–—|:(\[]|page\b|\d+$)/i.test(s.slice(title.length));
+    body = body.filter((r, i, all) => {
       const s = text(r);
       if (r.low && /^\d{1,2}$/.test(s)) return false;   // page number
       if (r.page === 0) return true;
       if (/^(page\s*)?\d+\s*(\/|of)\s*\d+$/i.test(s)) return false;
-      return !(r.top && ((title && s.toLowerCase().startsWith(title)) || (readMeta(s) && s.length < 80)));
+      return !(r.top && ((again(s) && !(all[i - 1]?.page === r.page && chordRow(all[i - 1].words))) || (readMeta(s) && s.length < 80)));
     });
   }
 
@@ -159,6 +182,7 @@ function assemble(rows, { header }) {
     if (prev && !prev.blank && prev.page === r.page && prev.col === r.col && r.y - prev.y > r.gapAt && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
     if (prev && prev.page !== r.page && isSection(s) && lines.length && lines.at(-1).type !== 'gap') lines.push({ type: 'gap' });
     if (r.bracket) { lines.push(r.bracket); continue; }
+    if (lead(r, next)) { lines.push({ type: 'section', text: `${text(next).replace(/:$/, '')} ${s}` }); i++; continue; }
     if (isSection(s)) { lines.push({ type: 'section', text: s.replace(/^[\[(](.*)[\])]:?$/, '$1').replace(/:$/, '').replace(/^([a-z-]{4,})(\d+[a-d]?)$/i, '$1 $2') }); continue; }
     const k = sectionLead(r);
     if (k) {
@@ -178,6 +202,7 @@ function assemble(rows, { header }) {
   while (lines.at(-1)?.type === 'gap') lines.pop();
 
   const chords = chordsIn(lines);
+  meta.key ||= first;
   const keyFound = !!meta.key;
   if (!meta.key) meta.key = guessKey(chords) || '';
   return { ...meta, keyFound, lines, chordCount: chords.length };
@@ -225,8 +250,18 @@ function toWords(items) {
   return words;
 }
 
-function toRows(items) {
-  const groups = [];
+// SongSelect prints the "7(4)" of Am7(4) smaller and higher, as pieces of its own. Bring them down to the chord they finish.
+function lowerRaised(items) {
+  const list = items.map(i => ({ ...i })).sort((a, b) => a.x - b.x);
+  for (const s of list) {
+    if (s.cx || !/^[\w#♯♭()+\/°-]+$/.test(s.str.trim())) continue;
+    const b = list.find(o => o !== s && !o.cx && s.size < o.size * 0.95 && s.size > o.size * 0.45 && Math.abs(o.x + o.w - s.x) < o.size * 0.15 && o.y - s.y > o.size * 0.12 && o.y - s.y < o.size * 0.75 && /(?:^|[\s(|\/])[A-G][#b♯♭]?[\w#♯♭()+°-]*$/.test(o.str) && isChordWord((o.str.trim().split(/[\s|]+/).at(-1) + s.str.trim()).replace(/^\((?!.*\))/, '')));
+    if (b) { s.y = b.y; s.size = b.size; }
+  }
+  return list;
+}
+function toRows(all) {
+  const groups = [], items = lowerRaised(all);
   for (const it of [...items].sort((a, b) => b.size - a.size)) {
     let g = null, d = Infinity;
     for (const c of groups) { const e = Math.abs(c.y - it.y); if (e < 0.42 * c.size && e < d) { g = c; d = e; } }
