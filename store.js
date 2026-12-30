@@ -8,7 +8,7 @@ export const DEFAULTS = {
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
   lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
   cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }, { t: 'Moog', c: 'pink' }, { t: 'Guitar', c: 'lime' }, { t: '⊘', c: 'red' }], cuesAdded: 2,
-  tags: ['CCM', 'Gospel', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual'],
+  tags: ['CCM', 'Gospel', 'Fast', 'Medium', 'Slow', 'Spanish', 'Bilingual', 'Other language', 'Hymn', 'Christmas', 'Response'], tagsAdded: 2,
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -68,6 +68,12 @@ function cleanSettings(s) {
   // Starter cues that came later are added once to a list saved before them.
   if (s && !(s.cuesAdded >= 2)) for (const q of DEFAULTS.cues.slice(-3)) if (!out.cues.some(o => o.t.toLowerCase() === q.t.toLowerCase())) out.cues.push({ ...q });
   out.cuesAdded = DEFAULTS.cuesAdded; out.tags = cleanTags(out.tags);
+  if (s && Array.isArray(s.tags) && !(s.tagsAdded >= 2)) {
+    const lacks = t => !out.tags.some(o => o.toLowerCase() === t.toLowerCase());
+    if (lacks('Other language')) out.tags.splice(out.tags.indexOf('Bilingual') + 1 || out.tags.length, 0, 'Other language');
+    out.tags.push(...['Hymn', 'Christmas', 'Response'].filter(lacks));
+  }
+  out.tagsAdded = DEFAULTS.tagsAdded;
   return out;
 }
 
