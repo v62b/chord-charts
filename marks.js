@@ -70,7 +70,7 @@ export function toggleCue(home, homes, song, at, q) {
   home.ink = had ? home.ink.filter(m => !is(m)) : [...(home.ink || []), { at, line: lineMark(song.lines[at]), k: 'cue', t: q.t, c: q.c }];
   return true;
 }
-// One rhythm to a section. Without a pattern, it's taken off.
+// One rhythm to a heading or line. Without a pattern, it's taken off.
 export function setRhythm(home, song, at, p, sig) {
   const rest = (home.ink || []).filter(m => !(m.k === 'beat' && inkLine(m, song) === at));
   home.ink = p ? [...rest, { at, line: lineMark(song.lines[at]), k: 'beat', p, sig }] : rest;

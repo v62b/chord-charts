@@ -395,7 +395,7 @@ function markBar(original) {
     const picks = h('div', { class: 'cues rpicks' }), draw = () => picks.replaceChildren(...STEADY.map(([n, , t]) => { const b = btn('', () => { beatPick = n; draw(); }, { 'aria-label': t, 'aria-pressed': String(beatPick === n) }); b.append(noteIcon(n, true), h('span', null, t)); return b; }),
       btn('Custom', () => { beatPick = 0; draw(); }, { 'aria-pressed': String(!beatPick) }));
     draw();
-    return bar(picks, h('span', { class: 'say' }, 'Pick one, then tap a section.'), rhythmSeg());
+    return bar(picks, h('span', { class: 'say' }, 'Pick one, then tap a heading or a line.'), rhythmSeg());
   }
   const list = h('div', { class: 'cues' }), fill = () => list.replaceChildren(...st.cues.map((q, i) => { const b = cueEl(q, 'button'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === cueAt)); b.addEventListener('click', () => { cueAt = i; fill(); }); return b; }), btn('Edit list', editCues));
   if (cueAt >= st.cues.length) cueAt = 0;
@@ -414,10 +414,10 @@ function placeMark(x, y) {
   if (st.noteBy === 'beat') {
     const ln = document.elementFromPoint(x, y)?.closest('.ln[data-i]:not(.credit):not(.gap)');
     if (!ln || !page.contains(ln)) return;
-    // Anywhere in a section counts as the section. A chart with no headings keeps the rhythm on the line itself.
-    const i = Number(ln.dataset.i), head = s.lines.findLastIndex((l, j) => j <= i && l.type === 'section');
-    if (!beatPick) return editRhythm(head < 0 ? i : head);
-    const at = head < 0 ? i : head, sig = songSig(s), p = steadyFor(beatPick, sig), own = marksFor(s, [home], false).beats.get(at);
+    // A heading's rhythm is for its section. One on a line is for that line only.
+    const at = Number(ln.dataset.i);
+    if (!beatPick) return editRhythm(at);
+    const sig = songSig(s), p = steadyFor(beatPick, sig), own = marksFor(s, [home], false).beats.get(at);
     setRhythm(home, s, at, own?.p === p ? null : p, sig);
     return done();
   }

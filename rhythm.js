@@ -99,7 +99,8 @@ export function written(p, m) {
 const value = n => n >= 16 ? 'whole' : n >= 8 ? 'half' : 'head', dotted = n => [3, 6, 12, 24].includes(n);
 function score(list, x = 0) {
   const g = make('g', {}), put = (name, x, y) => g.append(make('path', { d: GLYPHS[name], transform: `translate(${x} ${y})` })), bar = (x1, x2, y) => g.append(make('path', { d: `M${x1} ${y}H${x2}v.5H${x1}z` }));
-  for (const o of list) { o.x = x; x += o.full ? 5 : WIDE[o.n]; }
+  const short = o => o && o.kind !== '.' && o.n < 4, joins = (a, b) => short(a) && short(b) && a.beat === b.beat;
+  list.forEach((o, i) => { o.x = x; x += o.full ? 5 : WIDE[o.n] + (short(o) && !joins(o, list[i + 1]) && !joins(o, list[i - 1]) ? .7 : 0); });   // room for a flag
   list.forEach((o, i) => {
     if (o.kind === '.') {
       const name = o.full || o.n >= 16 ? 'r16' : o.n >= 8 ? 'r8' : o.n >= 4 ? 'r4' : o.n >= 2 ? 'r2' : 'r1';
