@@ -6,7 +6,7 @@ import { TOP_CAPO } from './music.js';
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
-  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all',
+  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true,
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -32,8 +32,18 @@ const cleanCapo = n => Number.isInteger(n) && n > 0 && n <= TOP_CAPO ? n : 0;
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(), ...cleanInk(s.ink),
 });
+// Drawings: at is the line they were made on, line what it said, w the word they're measured from; or pg, an original page. See ink.js.
+const cleanInk = list => {
+  const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max, ink = [];
+  for (const m of arr(list)) {
+    const s = arr(m?.s).map(p => arr(p).slice(0, 8000)).filter(p => p.length > 1 && !(p.length % 2) && p.every(Number.isInteger));
+    if (!s.length || !(whole(m.pg, 999) && m.pg || whole(m.at, 9999))) continue;
+    ink.push({ ...(m.pg ? { pg: m.pg } : { at: m.at, w: whole(m.w, 999) ? m.w : 0, line: str(m.line, 1100) }), k: m.k === 'hl' ? 'hl' : 'pen', c: str(m.c, 10), s });
+  }
+  return ink.length ? { ink } : {};
+};
 // Notes for one set only live with the set, not the song: at is the line they were written on (-1 for the whole song) and line is what it said.
 const cleanSetNotes = list => {
   const notes = arr(list).map(n => ({ at: Number.isInteger(n?.at) && n.at >= -1 ? n.at : -1, line: str(n?.line, 1100), note: str(n?.note, 2000) })).filter(n => n.note);
@@ -41,7 +51,7 @@ const cleanSetNotes = list => {
 };
 export const cleanSet = s => ({
   id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
-  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null, capo: cleanCapo(i.capo), ...cleanSetNotes(i.notes) })),
+  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null, capo: cleanCapo(i.capo), ...cleanSetNotes(i.notes), ...cleanInk(i.ink) })),
 });
 function cleanSettings(s) {
   const out = { ...DEFAULTS };
@@ -70,8 +80,24 @@ export async function deleteSong(id) {
 export async function deleteSet(id) { await db.batch([['delete', 'sets', id]]); state.sets.delete(id); }
 
 export const unsureCount = s => s.lines.reduce((n, l) => n + (l.chords || l.items || []).filter(c => c.unsure).length, 0);
-export const noteCount = s => (s.topNote ? 1 : 0) + s.lines.filter(l => l.note).length;
+export const noteCount = s => (s.topNote ? 1 : 0) + s.lines.filter(l => l.note).length + (s.ink?.length ? 1 : 0);
+export const setNoteCount = item => (item.notes?.length || 0) + (item.ink?.length ? 1 : 0);
 const same = l => l.type + '|' + (l.type === 'chords' ? chordsIn([l]).join(' ') : (l.text || '').replace(/[.\s]+/g, ' ').trim().toLowerCase());
+export const lineMark = same;
+// The line a drawing belongs to now. If its words were edited, it's the line most like it, so a drawing is never lost.
+export function inkLine(m, s) {
+  if (s.lines[m.at] && same(s.lines[m.at]) === m.line) return m.at;
+  let best = -1, top = 0; const said = new Set((m.line || '').split(/[| ]+/));
+  s.lines.forEach((l, i) => {
+    if (l.type === 'gap') return;
+    const now = same(l), has = now.split(/[| ]+/), like = now === m.line ? 2 : has.filter(w => said.has(w)).length / Math.max(has.length, said.size);
+    const score = like - Math.min(Math.abs(i - m.at), 500) / 1000;
+    if (like >= 0.5 && score > top) { top = score; best = i; }
+  });
+  if (best >= 0) return best;
+  for (let i = Math.min(m.at, s.lines.length - 1); i >= 0; i--) if (s.lines[i].type !== 'gap') return i;
+  return 0;
+}
 // Moves notes onto a newer version of the same chart by matching the line they were written on. Unmatched notes go to the top.
 export function carryNotes(from, to) {
   const lost = [], used = new Set();

@@ -1,6 +1,6 @@
 import { h, btn, sheet, toast, confirmSheet } from './ui.js';
 import * as store from './store.js';
-import { state, saveSong, saveSet, saveSettings, uid, noteCount, unsureCount } from './store.js';
+import { state, saveSong, saveSet, saveSettings, uid, noteCount, setNoteCount, unsureCount } from './store.js';
 import * as db from './db.js';
 import { readChart, stopReader, openPdf, READER, PICTURES } from './pdf.js';
 import { driveId, driveKeyIn, listDrive, getDrive, DriveError } from './drive.js';
@@ -87,7 +87,7 @@ function setScreen(set) {
     const s = state.songs.get(it.songId);
     if (!s) return null;
     const key = it.key || s.key;
-    const info = [s.tempo && `${s.tempo} bpm`, noteCount(s) + (it.notes?.length || 0) > 0 && plural(noteCount(s) + (it.notes?.length || 0), 'note'), it.key && s.key && !sameKey(it.key, s.key) && `key changed from ${pretty(s.key)}`, it.capo && key && `capo ${it.capo}, ${pretty(shapesFor(key, it.capo))} shapes`].filter(Boolean).join(' · ');
+    const info = [s.tempo && `${s.tempo} bpm`, noteCount(s) + setNoteCount(it) > 0 && plural(noteCount(s) + setNoteCount(it), 'note'), it.key && s.key && !sameKey(it.key, s.key) && `key changed from ${pretty(s.key)}`, it.capo && key && `capo ${it.capo}, ${pretty(shapesFor(key, it.capo))} shapes`].filter(Boolean).join(' · ');
     const row = h('div', { class: 'row' + (set.last === it.id && !editing ? ' last' : '') },
       h('span', { class: 'n' }, String(i + 1)),
       h('button', { class: 'main', onclick: () => play(set, i) }, h('b', null, s.title), h('span', { class: 'sub' }, info || s.artist)),
@@ -357,7 +357,7 @@ async function rebuildPictures(list) {
   importing = ''; stopReader(); render();
 }
 async function replaceSong(old, fresh, r) {
-  const next = { ...fresh, id: old.id, playKey: old.playKey, capo: old.capo, size: old.size, cols: old.cols, added: old.added, topNote: '' };
+  const next = { ...fresh, id: old.id, playKey: old.playKey, capo: old.capo, size: old.size, cols: old.cols, added: old.added, topNote: '', ...(old.ink ? { ink: old.ink } : {}) };
   store.carryNotes(old, next);
   try {
     const f = await db.get('files', fresh.id);

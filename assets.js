@@ -1,5 +1,5 @@
 self.APP = {
- "version": "e4dabcc619",
+ "version": "7a444ae4af",
  "assets": [
   "./",
   "assets.js",
@@ -12,6 +12,7 @@ self.APP = {
   "icons/icon-180.png",
   "icons/icon-192.png",
   "icons/icon-512.png",
+  "ink.js",
   "manifest.webmanifest",
   "music.js",
   "ocr-fix.js",
