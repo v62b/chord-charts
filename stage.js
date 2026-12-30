@@ -149,7 +149,6 @@ async function show(at = S.page) {
   root.classList.toggle('locked', S.locked); root.classList.toggle('noting', S.noting && !original);
   const facts = [S.set ? `Song ${S.i + 1} of ${S.items.length}` : null, s.tempo && `${s.tempo} bpm`, s.time, !sameKey(key, s.key) && s.key && `from ${pretty(s.key)}`].filter(Boolean).join('  ·  ');
   const view = h('div', { class: 'view' });
-  const nextSong = song(S.i + 1);
   const tools = S.locked ? { disabled: true } : {};
   root.replaceChildren(
     h('div', { class: 'shead' },
@@ -170,7 +169,7 @@ async function show(at = S.page) {
       S.locked ? holdToUnlock() : btn('Lock', () => { S.locked = true; S.noting = false; stay(); toast('Locked, so stray taps do nothing. Swipes and the pedal still turn pages.'); }, { 'aria-label': 'Stage lock' }),
       s.original && s.lines.length ? btn(original ? 'Back to chart' : 'Original', () => { S.original = !S.original; S.noting = false; show(0); }, { 'aria-pressed': String(original), ...tools }) : null,
       h('span', { class: 'pg' }),
-      h('span', { class: 'next' }, S.set ? (nextSong ? ['Next: ', h('b', null, nextSong.title), curKey(S.i + 1) ? ` in ${pretty(curKey(S.i + 1))}` : ''] : 'Last song') : '')),
+      h('div', { class: 'next' })),
   );
   wireTouch(view);
   if (original) {
@@ -186,10 +185,26 @@ async function show(at = S.page) {
 }
 const stay = () => show(S.original || !song().lines.length ? S.page : { line: S.pages[S.page]?.first ?? 0 });
 
+// What's after this page: the chord to land on, so it's under the fingers before the page turns.
+function comingUp(n) {
+  const page = S.pages[n + 1]?.el, chord = page?.querySelector('.ch:not(.mark), .c');
+  if (page) {
+    if (!chord) return [];
+    const top = page.querySelector('.ln:not(.gap)');
+    return [h('span', { class: 'what' }, 'Next page', top?.classList.contains('section') ? h('b', null, top.querySelector('.body').textContent) : null), h('span', { class: 'land' }, ...[...chord.childNodes].map(c => c.cloneNode(true)))];
+  }
+  if (!S.set) return [];
+  const s = song(S.i + 1);
+  if (!s) return ['Last song'];
+  const key = curKey(S.i + 1);
+  const first = s.lines.flatMap(l => l.type === 'chords' ? l.items.map(i => i.c) : (l.chords || []).filter(c => !c.mark).map(c => c.sym)).find(Boolean);
+  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : ''))), first ? chordEl(first, s.key, key, 'land') : null].filter(Boolean);
+}
 function place(n) {
   S.page = n;
   const view = root.querySelector('.view'), p = S.pages[n];
   view.replaceChildren(p.el);
+  root.querySelector('.next').replaceChildren(...comingUp(n));
   root.querySelector('.pg').textContent = S.pages.length > 1 ? `Page ${n + 1} of ${S.pages.length}` : '';
   if (p.n) { drawPage(p, view); if (S.pages[n + 1]) drawPage(S.pages[n + 1], view); }
 }

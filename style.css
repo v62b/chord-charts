@@ -93,8 +93,11 @@ label > * { margin-top: 6px; color: var(--text); }
 .unlock.nudge { animation: nudge .5s 2; }
 @keyframes nudge { 50% { box-shadow: 0 0 0 4px var(--chord); } }
 .sfoot .pg { flex: 1; text-align: center; white-space: nowrap; }
-.sfoot .next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 45%; }
-.sfoot .next b { color: #e9e6f5; font-weight: 700; }
+.sfoot .next { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; max-width: 60%; }
+.sfoot .what { display: flex; flex-direction: column; text-align: right; min-width: 0; font-size: 14px; line-height: 1.25; white-space: nowrap; }
+.sfoot .what b { color: #e9e6f5; font-size: 16px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+.sfoot .land { color: var(--chord); font-weight: 750; font-size: clamp(28px, var(--fs), 38px); line-height: 1.1; white-space: pre; flex: none; }
+.sfoot .land sup { font-size: .66em; line-height: 0; vertical-align: .42em; }
 
 /* Chart lines. Sizes hang off --fs, the lyric size. */
 .ln { font-size: var(--fs); line-height: 1.24; color: rgb(var(--lyric)); display: flex; align-items: flex-end; gap: 18px; }
