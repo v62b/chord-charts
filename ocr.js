@@ -13,10 +13,11 @@ function engine() {
 // The reader holds a lot of memory, so let go of it as soon as an import is done.
 export async function stopReader() { const w = boot; boot = null; try { await (await w)?.terminate(); } catch { /* already gone */ } }
 
+// The picture is handed over ready-made. Left to itself the reader asks for it with toBlob, which Chrome can hold back for a second each time.
 async function look(image, mode, dx = 0, dy = 0) {
   const w = await engine();
   await w.setParameters({ tessedit_pageseg_mode: String(mode), user_defined_dpi: '300' });
-  const { data } = await w.recognize(image, {}, { blocks: true, text: false });
+  const { data } = await w.recognize(image.toDataURL('image/png'), {}, { blocks: true, text: false });
   return (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)).map(l => ({
     slope: l.bbox.x1 - l.bbox.x0 > 300 ? (l.baseline.y1 - l.baseline.y0) / (l.baseline.x1 - l.baseline.x0) : null,
     words: l.words.filter(v => v.text.trim()).map(v => ({
