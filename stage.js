@@ -35,11 +35,12 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 const dropPdf = () => { S.pdf?.close(); S.pdf = null; };
 
+const curSize = () => S?.layout?.size || state.settings.size;
 function applyLook() {
   const b = state.settings.bright / 100, v = Math.round(255 * b);
   root.style.setProperty('--lyric', `${v}, ${v}, ${v}`);
   root.style.setProperty('--soft', String(Math.min(1, 0.25 + b * 0.75)));
-  root.style.setProperty('--fs', state.settings.size + 'px');
+  root.style.setProperty('--fs', curSize() + 'px');
 }
 
 /* ---------- Building a chart ---------- */
@@ -81,8 +82,8 @@ function lineEl(l, i, from, to, setNote) {
 }
 
 // Chords float above their letters. Where two would touch, open just enough space between them.
-function spreadChords(box) {
-  const gap = state.settings.size * 0.22, fixes = [];
+function spreadChords(box, size) {
+  const gap = size * 0.22, fixes = [];
   for (const line of box.querySelectorAll('.has')) {
     let shift = 0, prev = null;
     const chs = line.querySelectorAll('.ch');
@@ -99,16 +100,45 @@ function spreadChords(box) {
   for (const [el, p, v] of fixes) el.style[p] = v + 'px';
 }
 
-function paginate(view) {
-  const s = song(), st = state.settings, W = view.clientWidth, H = view.clientHeight;
-  const narrow = matchMedia('(max-width: 700px)').matches, padX = narrow ? 16 : 32, gutter = 44, colH = H - 28;
-  const cols = st.columns === '2' ? 2 : st.columns === '1' ? 1 : W >= 1000 ? 2 : 1;
-  const colW = (W - padX * 2 - gutter * (cols - 1)) / cols;
-  const box = h('div', { class: 'measure', style: `width:${colW}px` }), to = curKey(), own = setNotes(S.items[S.i], s).lines;
+// The width of one column, for a page of one or two.
+function colWidth(view, cols) {
+  const padX = matchMedia('(max-width: 700px)').matches ? 16 : 32;
+  return (view.clientWidth - padX * 2 - 44 * (cols - 1)) / cols;
+}
+// Lays every line out off screen to see how wide or tall it comes out.
+function measure(view, size, width) {
+  const s = song(), box = h('div', { class: 'measure', style: `width:${width}px` }), to = curKey(), own = setNotes(S.items[S.i], s).lines;
+  root.style.setProperty('--fs', size + 'px');
   s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to, own.get(i))));
   s.credits.forEach((c, i) => box.append(h('div', { class: 'ln credit', 'data-i': s.lines.length, style: i ? null : 'padding-top:14px' }, c)));
   view.append(box);
-  spreadChords(box);
+  spreadChords(box, size);
+  return box;
+}
+// The lyrics that should stay on one line. A long remark with no chords, such as "Repeat verse 1 a cappella", may wrap rather than shrink the song.
+function sungLines(box) {
+  const all = [...box.querySelectorAll('.ln.lyric .body')], sung = all.filter(b => b.classList.contains('has'));
+  if (!sung.length) return all;
+  const longest = Math.max(...sung.map(b => b.textContent.length));
+  return all.filter(b => b.classList.contains('has') || b.textContent.length <= longest);
+}
+const MIN_SIZE = 14, MAX_SIZE = 48, READABLE = 17;
+// Picks the text size and columns. A song without its own size shrinks from the usual one until no lyric needs a second line,
+// and two columns are only used when they save a page turn and leave the words big enough to read from a stand.
+function pickLayout(view) {
+  const s = song(), st = state.settings, choice = s.cols || st.columns;
+  const box = measure(view, st.size, 20000), widest = Math.max(1, ...sungLines(box).map(b => b.getBoundingClientRect().width)); box.remove();
+  const fits = cols => Math.floor((st.size * (colWidth(view, cols) - 2) / widest) * 2) / 2;
+  const sized = cols => s.size || Math.max(cols === 2 ? MIN_SIZE : Math.min(st.size, 18), Math.min(st.size, fits(cols)));
+  const onePage = () => { const one = measure(view, sized(1), colWidth(view, 1)), tall = one.scrollHeight; one.remove(); return tall <= view.clientHeight - 28; };
+  const cols = choice !== 'auto' ? Number(choice) : view.clientWidth >= 1000 && fits(2) >= (s.size || Math.min(READABLE, st.size)) && !onePage() ? 2 : 1;
+  return { cols, size: sized(cols), choice: view.clientWidth >= 1000 };
+}
+const wrapped = box => sungLines(box).filter(b => { const w = b.querySelectorAll('.w'); return w.length > 1 && w[w.length - 1].offsetTop > w[0].offsetTop + 3; }).length;
+
+function paginate(view) {
+  const { size, cols } = S.layout = pickLayout(view), box = measure(view, size, colWidth(view, cols)), colH = view.clientHeight - 28;
+  S.wraps = wrapped(box);
   const els = [...box.children], hs = els.map(e => e.getBoundingClientRect().height);
   box.remove();
   const columns = [[]]; let used = 0;
@@ -288,18 +318,38 @@ function editNote(i) {
 
 export function lookControls(changed) {
   const st = state.settings, set = (k, v) => { st[k] = v; saveSettings().catch(() => {}); changed(); };
-  const size = h('b', null, String(st.size)), bump = d => { set('size', Math.max(14, Math.min(48, st.size + d))); size.textContent = String(st.size); };
   return [
-    h('div', { class: 'set-line' }, h('span', null, 'Text size'), h('div', { class: 'btns', style: 'margin:0' }, btn('A−', () => bump(-1), { 'aria-label': 'Smaller' }), size, btn('A+', () => bump(1), { 'aria-label': 'Larger' }))),
+    S ? songSize(changed) : sizeSlider('Biggest text size', () => st.size, v => { st.size = v; }, () => saveSettings().catch(() => {})).el,
     h('div', { class: 'set-line' }, h('span', null, 'Brightness'), h('input', { type: 'range', min: 25, max: 100, step: 5, value: st.bright, 'aria-label': 'Brightness', oninput: e => { st.bright = Number(e.target.value); applyLook(); }, onchange: () => saveSettings().catch(() => {}) })),
-    h('div', { class: 'set-line' }, h('span', null, 'Columns'), seg([['auto', 'Auto'], ['1', '1'], ['2', '2']], st.columns, v => set('columns', v))),
+    S ? null : h('div', { class: 'set-line' }, h('span', null, 'Columns'), seg([['auto', 'Auto'], ['1', '1'], ['2', '2']], st.columns, v => set('columns', v))),
     h('div', { class: 'set-line' }, h('span', null, 'Number bar'), seg([[true, 'Show'], [false, 'Hide']], st.bar, v => set('bar', v))),
     h('div', { class: 'set-line' }, h('span', null, 'Original pages'), seg([[true, 'Dark'], [false, 'White']], st.invert, v => set('invert', v))),
   ];
 }
+function sizeSlider(label, get, put, keep) {
+  const num = h('b', { class: 'num' }), bar = h('input', { type: 'range', min: MIN_SIZE, max: MAX_SIZE, step: 0.5, 'aria-label': 'Text size', oninput: () => { put(Number(bar.value)); num.textContent = get(); }, onchange: () => keep() });
+  const sync = () => { bar.value = get(); num.textContent = get(); };
+  const bump = d => { put(Math.max(MIN_SIZE, Math.min(MAX_SIZE, get() + d))); sync(); keep(); };
+  sync();
+  return { sync, el: h('div', { class: 'set-line size' }, h('span', null, label), h('div', { class: 'slide' }, btn('A−', () => bump(-0.5), { 'aria-label': 'Smaller' }), bar, btn('A+', () => bump(0.5), { 'aria-label': 'Larger' }), num)) };
+}
+// On stage the slider sets this song's own size, and the chart follows the finger.
+function songSize(changed) {
+  const s = song(), st = state.settings, about = h('p', { class: 'about' });
+  let busy = false, again = false;
+  const tell = () => { if (S) about.textContent = S.original || !s.lines.length ? '' : S.wraps ? `${S.wraps} lyric line${S.wraps > 1 ? 's' : ''} too long to fit.` : s.size ? 'Every lyric fits on one line.' : 'Sized so every lyric fits on one line.'; };
+  const draw = async () => { if (busy) { again = true; return; } busy = true; do { again = false; await changed(); } while (again); busy = false; tell(); };
+  const keep = () => saveSong(s).catch(() => toast("That couldn't be saved. Your iPad's storage may be full."));
+  const slider = sizeSlider('Text size, this song', curSize, v => { if ((s.cols || st.columns) === 'auto' && S.layout.choice) { s.cols = String(S.layout.cols); columns(); } s.size = S.layout.size = v; draw(); }, keep);
+  const pick = h('div', { class: 'set-line' }), columns = () => pick.replaceChildren(h('span', null, 'Columns, this song'), seg([['auto', 'Auto'], ['1', '1'], ['2', '2']], s.cols || st.columns, async v => { s.cols = v; keep(); await draw(); slider.sync(); }));
+  columns();
+  const fit = btn('Fit lines', async () => { s.size = null; keep(); await draw(); slider.sync(); }, { disabled: S.original || !s.lines.length });
+  tell();
+  return [slider.el, h('div', { class: 'fit' }, about, fit), pick];
+}
 function more() {
   sheet('Stage look', close => [lookControls(stay), h('div', { class: 'btns' },
-    btn('Edit arrangement', () => { close(); S.edit(song(), () => { if (S) stay(); }, curKey()); }, { class: 'left' }), btn('Done', close, { class: 'go' }))]);
+    btn('Edit arrangement', () => { close(); S.edit(song(), () => { if (S) stay(); }, curKey()); }, { class: 'left' }), btn('Done', close, { class: 'go' }))], { low: true });
 }
 
 function holdToUnlock() {

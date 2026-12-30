@@ -131,6 +131,11 @@ label > * { margin-top: 6px; color: var(--text); }
 
 /* Sheets */
 .scrim { position: fixed; inset: 0; background: #0009; display: flex; justify-content: center; align-items: flex-start; padding: calc(70px + var(--st)) 20px 20px; z-index: 10; }
+/* Stage look sits at the bottom with nothing dimmed, so the chart can be seen changing. */
+.scrim.low { background: none; align-items: flex-end; padding-bottom: calc(16px + var(--sb)); }
+.scrim.low .sheet { box-shadow: 0 0 40px 20px #000a; padding: 18px 24px; }
+.size .slide { flex: 1; min-width: 0; justify-content: flex-end; display: flex; align-items: center; gap: 8px; } .size .num { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; } .size input { flex: 1; width: 60px; min-width: 60px; max-width: 200px; }
+.fit { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; } .fit .about { flex: 1; margin: 0; color: var(--note); font-size: 15px; } .fit button { min-height: 40px; padding: 0 13px; font-size: 15px; }
 .sheet { background: #16122c; border: 1px solid #322a5c; border-radius: 20px; padding: 24px; width: 100%; max-width: 540px; max-height: 100%; overflow-y: auto; }
 .sheet h2 { font-size: 23px; margin-bottom: 14px; overflow-wrap: anywhere; }
 .sheet > p { color: var(--dim); margin-bottom: 16px; }
@@ -186,3 +191,4 @@ label > * { margin-top: 6px; color: var(--text); }
 .peek { height: 38vh; flex: none; overflow: auto; background: #000; border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: center; -webkit-overflow-scrolling: touch; }
 .peek canvas { max-width: 100%; } .peek canvas.inv { filter: invert(1); }
 .sheet .banner p { margin: 0; color: var(--note); }
+@media (max-width: 560px) { .set-line { flex-wrap: wrap; } .size .slide { flex-basis: 100%; } .size input { max-width: none; } }

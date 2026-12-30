@@ -357,7 +357,7 @@ async function rebuildPictures(list) {
   importing = ''; stopReader(); render();
 }
 async function replaceSong(old, fresh, r) {
-  const next = { ...fresh, id: old.id, playKey: old.playKey, added: old.added, topNote: '' };
+  const next = { ...fresh, id: old.id, playKey: old.playKey, size: old.size, cols: old.cols, added: old.added, topNote: '' };
   store.carryNotes(old, next);
   try {
     const f = await db.get('files', fresh.id);

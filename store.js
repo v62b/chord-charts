@@ -30,7 +30,7 @@ function cleanLine(l) {
 export const cleanSong = s => ({
   id: str(s.id, 60) || uid(), title: str(s.title).trim() || 'Untitled', artist: str(s.artist), key: str(s.key, 6), keyFound: !!s.keyFound,
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
-  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), added: Number(s.added) || Date.now(),
+  topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(),
 });
 // Notes for one set only live with the set, not the song: at is the line they were written on (-1 for the whole song) and line is what it said.
 const cleanSetNotes = list => {

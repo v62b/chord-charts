@@ -1,6 +1,6 @@
 // Saves the whole app on the device, then always serves the saved copy. A new version waits until the player accepts it.
 // The stamp below changes with every version. That's how installed copies notice an update, even if assets.js is still cached.
-importScripts('assets.js?v=ff4fc25a9f');
+importScripts('assets.js?v=f0fca43e45');
 const CACHE = 'charts-' + self.APP.version;
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(self.APP.assets.map(u => new Request(u, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil((async () => {
