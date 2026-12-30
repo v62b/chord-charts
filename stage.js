@@ -1,6 +1,6 @@
 // The live view: one chart at a time, turned by pedal, swipe, or tap.
 import { h, btn, sheet, toast, sheetOpen, seg } from './ui.js';
-import { state, saveSong, saveSet, saveSettings } from './store.js';
+import { state, saveSong, saveSet, saveSettings, setNotes, writeSetNote } from './store.js';
 import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KEYS, sameKey, pretty } from './music.js';
 import { openPdf } from './pdf.js';
 import * as db from './db.js';
@@ -55,7 +55,7 @@ function chordEl(sym, from, to, cls = 'ch', unsure) {
   return el;
 }
 
-function lineEl(l, i, from, to) {
+function lineEl(l, i, from, to, setNote) {
   const el = h('div', { class: 'ln ' + l.type, 'data-i': i });
   if (l.type === 'gap') return el;
   const body = h('div', { class: 'body' });
@@ -76,7 +76,7 @@ function lineEl(l, i, from, to) {
     }
   }
   el.append(body);
-  if (l.note) { el.classList.add('noted'); el.append(h('div', { class: 'nt' }, l.note)); }
+  for (const n of [l.note, setNote]) if (n) { el.classList.add('noted'); el.append(h('div', { class: 'nt' }, n)); }
   return el;
 }
 
@@ -104,8 +104,8 @@ function paginate(view) {
   const narrow = matchMedia('(max-width: 700px)').matches, padX = narrow ? 16 : 32, gutter = 44, colH = H - 28;
   const cols = st.columns === '2' ? 2 : st.columns === '1' ? 1 : W >= 1000 ? 2 : 1;
   const colW = (W - padX * 2 - gutter * (cols - 1)) / cols;
-  const box = h('div', { class: 'measure', style: `width:${colW}px` }), to = curKey();
-  s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to)));
+  const box = h('div', { class: 'measure', style: `width:${colW}px` }), to = curKey(), own = setNotes(S.items[S.i], s).lines;
+  s.lines.forEach((l, i) => box.append(lineEl(l, i, s.key, to, own.get(i))));
   s.credits.forEach((c, i) => box.append(h('div', { class: 'ln credit', 'data-i': s.lines.length, style: i ? null : 'padding-top:14px' }, c)));
   view.append(box);
   spreadChords(box);
@@ -148,7 +148,7 @@ async function show(at = S.page) {
   const original = S.original || !s.lines.length;
   root.classList.toggle('locked', S.locked); root.classList.toggle('noting', S.noting && !original);
   const facts = [S.set ? `Song ${S.i + 1} of ${S.items.length}` : null, s.tempo && `${s.tempo} bpm`, s.time, !sameKey(key, s.key) && s.key && `from ${pretty(s.key)}`].filter(Boolean).join('  ·  ');
-  const view = h('div', { class: 'view' });
+  const view = h('div', { class: 'view' }), top = [s.topNote, setNotes(it, s).top].filter(Boolean).join('\n');
   const tools = S.locked ? { disabled: true } : {};
   root.replaceChildren(
     h('div', { class: 'shead' },
@@ -161,8 +161,8 @@ async function show(at = S.page) {
       btn('Notes', () => { S.noting = !S.noting; stay(); }, { 'aria-pressed': String(S.noting), ...tools }),
       btn('⋯', more, { 'aria-label': 'More', ...tools })),
     ...(st.bar && key ? [h('div', { class: 'nbar', 'aria-label': 'Number bar' }, numberBar(key).map(b => h('span', { class: b.extra ? 'extra' : null }, h('i', null, pretty(b.num)), pretty(b.chord))))] : []),
-    ...(S.noting ? [h('div', { class: 'hint' }, h('span', null, original ? 'Notes on an original page go at the top of the song.' : 'Tap a line to add a note.'), btn(s.topNote ? 'Edit song note' : 'Add song note', () => editNote(null)), btn('Done', () => { S.noting = false; stay(); }))] : []),
-    ...(s.topNote ? [h('div', { class: 'topnote', style: 'white-space:pre-line' }, s.topNote)] : []),
+    ...(S.noting ? [h('div', { class: 'hint' }, h('span', null, original ? 'Notes on an original page go at the top of the song.' : 'Tap a line to add a note.'), btn(top ? 'Edit song note' : 'Add song note', () => editNote(null)), btn('Done', () => { S.noting = false; stay(); }))] : []),
+    ...(top ? [h('div', { class: 'topnote', style: 'white-space:pre-line' }, top)] : []),
     ...(original && s.lines.length && !sameKey(key, s.key) ? [h('div', { class: 'hint' }, h('span', null, `This is the original page, still in ${pretty(s.key)}. Your key of ${pretty(key)} shows on the chart.`))] : []),
     view,
     h('div', { class: 'sfoot' },
@@ -251,18 +251,38 @@ export function keySheet(title, current, original, pick) {
 }
 const pickKey = () => keySheet(song().key ? 'Play it in' : 'Set the key', curKey(), song().key, setKey);
 
+// In a set, a note can go on the song everywhere or on this set only.
 function editNote(i) {
-  const s = song(), old = i == null ? s.topNote : s.lines[i].note || '';
+  const s = song(), it = S.items[S.i], set = S.set, own = set ? setNotes(it, s) : null;
+  const old = { all: (i == null ? s.topNote : s.lines[i].note) || '', set: own ? (i == null ? own.top : own.lines.get(i)) || '' : '' }, draft = { ...old };
+  let where = old.set ? 'set' : old.all || !set || state.settings.noteWhere !== 'set' ? 'all' : 'set';
   sheet(i == null ? 'Note for the whole song' : 'Note for this line', close => {
-    const input = h(i == null ? 'textarea' : 'input', { value: old, maxlength: 500, autofocus: true, placeholder: 'light, roots only', 'aria-label': 'Note', autocomplete: 'off', enterkeyhint: 'done', style: i == null ? 'min-height:120px' : null });
-    const save = async v => {
-      close();
-      if (i == null) s.topNote = v; else if (v) s.lines[i].note = v; else delete s.lines[i].note;
-      try { await saveSong(s); } catch { toast("That note couldn't be saved. Your iPad's storage may be full."); }
-      stay();
+    const input = h(i == null ? 'textarea' : 'input', { value: draft[where], maxlength: 500, autofocus: true, placeholder: 'light, roots only', 'aria-label': 'Note', autocomplete: 'off', enterkeyhint: 'done', style: i == null ? 'min-height:120px' : null });
+    const about = h('p', { class: 'about' }), del = btn('Delete note', () => { input.value = ''; save(); }, { class: 'danger left' });
+    const explain = () => {
+      const moved = where === 'set' && old.all && !draft.all;
+      about.textContent = moved ? 'This moves the note here and takes it off the song everywhere else.' : where === 'all' && old.set && !draft.set ? 'This moves the note onto the song itself, so it shows in every set.' : where === 'set' ? `Only shows in ${set.name}.` : 'Shows in the library and in every set with this song.';
+      del.hidden = !old[where];
     };
-    if (i != null) input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(input.value.trim()); } });
-    return [input, h('div', { class: 'btns' }, old ? btn('Delete note', () => save(''), { class: 'danger left' }) : null, btn('Cancel', close), btn('Save', () => save(input.value.trim()), { class: 'go' }))];
+    // Switching takes what's typed along, unless there's already a note in the other place.
+    const choose = to => {
+      if (to === where) return;
+      draft[where] = input.value.trim();
+      if (!draft[to]) { draft[to] = draft[where]; draft[where] = ''; }
+      where = to; input.value = draft[to]; explain(); input.focus();
+    };
+    const save = async () => {
+      close(); draft[where] = input.value.trim();
+      try {
+        if (draft.set !== old.set) { writeSetNote(it, s, i, draft.set); await saveSet(set); }
+        if (draft.all !== old.all) { if (i == null) s.topNote = draft.all; else if (draft.all) s.lines[i].note = draft.all; else delete s.lines[i].note; await saveSong(s); }
+        if (set && draft[where] && state.settings.noteWhere !== where) { state.settings.noteWhere = where; await saveSettings(); }
+      } catch { toast("That note couldn't be saved. Your iPad's storage may be full."); }
+      if (S) stay();
+    };
+    if (i != null) input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    explain();
+    return [input, set ? h('div', { class: 'where' }, seg([['all', 'Everywhere'], ['set', 'This set only']], where, choose), about) : null, h('div', { class: 'btns' }, del, btn('Cancel', close), btn('Save', save, { class: 'go' }))];
   });
 }
 

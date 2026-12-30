@@ -87,7 +87,7 @@ function setScreen(set) {
     const s = state.songs.get(it.songId);
     if (!s) return null;
     const key = it.key || s.key;
-    const info = [s.tempo && `${s.tempo} bpm`, noteCount(s) && plural(noteCount(s), 'note'), it.key && s.key && !sameKey(it.key, s.key) && `key changed from ${pretty(s.key)}`].filter(Boolean).join(' · ');
+    const info = [s.tempo && `${s.tempo} bpm`, noteCount(s) + (it.notes?.length || 0) > 0 && plural(noteCount(s) + (it.notes?.length || 0), 'note'), it.key && s.key && !sameKey(it.key, s.key) && `key changed from ${pretty(s.key)}`].filter(Boolean).join(' · ');
     const row = h('div', { class: 'row' + (set.last === it.id && !editing ? ' last' : '') },
       h('span', { class: 'n' }, String(i + 1)),
       h('button', { class: 'main', onclick: () => play(set, i) }, h('b', null, s.title), h('span', { class: 'sub' }, info || s.artist)),

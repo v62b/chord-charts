@@ -5,7 +5,7 @@ import { chordsIn } from './parse.js';
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
-  lastBackup: 0, driveLink: '', driveKey: '',
+  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all',
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -32,9 +32,14 @@ export const cleanSong = s => ({
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
   topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), added: Number(s.added) || Date.now(),
 });
+// Notes for one set only live with the set, not the song: at is the line they were written on (-1 for the whole song) and line is what it said.
+const cleanSetNotes = list => {
+  const notes = arr(list).map(n => ({ at: Number.isInteger(n?.at) && n.at >= -1 ? n.at : -1, line: str(n?.line, 1100), note: str(n?.note, 2000) })).filter(n => n.note);
+  return notes.length ? { notes } : {};
+};
 export const cleanSet = s => ({
   id: str(s.id, 60) || uid(), name: str(s.name) || 'Set list', date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : '', last: str(s.last, 60),
-  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null })),
+  items: arr(s.items).filter(i => i?.songId).map(i => ({ id: str(i.id, 60) || uid(), songId: str(i.songId, 60), key: str(i.key, 6) || null, ...cleanSetNotes(i.notes) })),
 });
 function cleanSettings(s) {
   const out = { ...DEFAULTS };
@@ -76,6 +81,23 @@ export function carryNotes(from, to) {
     used.add(best); to.lines[best].note = l.note;
   });
   to.topNote = [from.topNote, ...lost].filter(Boolean).join('\n');
+}
+
+// Finds where a set's own notes go in the song as it reads now. A note whose line is gone moves to the top instead of vanishing.
+export function setNotes(item, s) {
+  const lines = new Map(), top = [];
+  for (const n of item?.notes || []) {
+    if (n.at < 0) { top.push(n.note); continue; }
+    const hits = s.lines.map((l, i) => i).filter(i => !lines.has(i) && same(s.lines[i]) === n.line);
+    if (hits.length) lines.set(hits.reduce((a, b) => Math.abs(b - n.at) < Math.abs(a - n.at) ? b : a), n.note); else top.push(n.note);
+  }
+  return { top: top.join('\n'), lines };
+}
+export function writeSetNote(item, s, i, note) {
+  const now = setNotes(item, s);
+  if (i == null) now.top = note; else if (note) now.lines.set(i, note); else now.lines.delete(i);
+  item.notes = [...(now.top ? [{ at: -1, line: '', note: now.top }] : []), ...[...now.lines].map(([at, n]) => ({ at, line: same(s.lines[at]), note: n }))];
+  if (!item.notes.length) delete item.notes;
 }
 
 /* Backups */
