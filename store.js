@@ -6,7 +6,8 @@ import { TOP_CAPO } from './music.js';
 export const DEFAULTS = {
   size: 25, bright: 100, bar: true, columns: 'auto', numbers: false, invert: true,
   next: ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'],
-  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true,
+  lastBackup: 0, driveLink: '', driveKey: '', noteWhere: 'all', noteBy: 'type', finger: true, alts: true,
+  cues: [{ t: 'In', c: 'green' }, { t: 'Build', c: 'amber' }, { t: 'Big Chorus', c: 'orange' }, { t: 'Soft', c: 'blue' }, { t: 'Hold', c: 'teal' }, { t: 'Fade out', c: 'red' }],
 };
 export const state = { songs: new Map(), sets: new Map(), settings: { ...DEFAULTS } };
 export const uid = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('');
@@ -34,11 +35,16 @@ export const cleanSong = s => ({
   playKey: str(s.playKey, 6) || null, tempo: str(s.tempo, 10), time: str(s.time, 10), credits: arr(s.credits).map(c => str(c)), lines: arr(s.lines).map(cleanLine),
   topNote: str(s.topNote, 2000), hasText: !!s.hasText, original: !!s.original, sample: !!s.sample, scanned: !!s.scanned, reader: Number(s.reader) || 0, source: str(s.source, 200), capo: cleanCapo(s.capo), size: s.size >= 14 && s.size <= 48 ? Number(s.size) : null, cols: ['auto', '1', '2'].includes(s.cols) ? s.cols : null, added: Number(s.added) || Date.now(), ...cleanInk(s.ink),
 });
-// Drawings: at is the line they were made on, line what it said, w the word they're measured from; or pg, an original page. See ink.js.
+// Drawings: at is the line they were made on, line what it said, w the word they're measured from; or pg, an original page. A highlight runs from word w to word to. See ink.js.
 const cleanInk = list => {
   const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max, ink = [];
   for (const m of arr(list)) {
     const s = arr(m?.s).map(p => arr(p).slice(0, 8000)).filter(p => p.length > 1 && !(p.length % 2) && p.every(Number.isInteger));
+    // A cue from the player's list, or a chord made to stand out (or, with on: false, told not to).
+    if (whole(m?.at, 9999) && m.k === 'cue' && str(m.t).trim()) { ink.push({ at: m.at, line: str(m.line, 1100), k: 'cue', t: str(m.t, 40).trim(), c: str(m.c, 10) }); continue; }
+    if (whole(m?.at, 9999) && m.k === 'hot' && whole(m.i, 999)) { ink.push({ at: m.at, line: str(m.line, 1100), k: 'hot', i: m.i, sym: str(m.sym, 40), on: !!m.on }); continue; }
+    const snapped = !s.length && m?.k === 'hl' && whole(m.at, 9999) && whole(m.w, 999) && whole(m.to, 999) && m.to >= m.w;
+    if (snapped) { ink.push({ at: m.at, w: m.w, to: m.to, ...(['ch', 'all'].includes(m.r) ? { r: m.r } : {}), line: str(m.line, 1100), k: 'hl', c: str(m.c, 10) }); continue; }
     if (!s.length || !(whole(m.pg, 999) && m.pg || whole(m.at, 9999))) continue;
     ink.push({ ...(m.pg ? { pg: m.pg } : { at: m.at, w: whole(m.w, 999) ? m.w : 0, line: str(m.line, 1100) }), k: m.k === 'hl' ? 'hl' : 'pen', c: str(m.c, 10), s });
   }
@@ -56,6 +62,7 @@ export const cleanSet = s => ({
 function cleanSettings(s) {
   const out = { ...DEFAULTS };
   for (const k in DEFAULTS) if (typeof s?.[k] === typeof DEFAULTS[k] && Array.isArray(s[k]) === Array.isArray(DEFAULTS[k])) out[k] = s[k];
+  out.cues = arr(out.cues).map(q => ({ t: str(q?.t, 40).trim(), c: str(q?.c, 10) })).filter(q => q.t).slice(0, 40);
   return out;
 }
 

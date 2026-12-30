@@ -37,6 +37,71 @@ function anchorAt(x, y, page, song, em) {
   return best;
 }
 
+/* The highlighter doesn't keep the stroke. It keeps which words or chords were highlighted, { at, w, to, r }, and draws neat bars behind them,
+   so a shaky hand still gives a straight line, and the bar follows the words when they wrap. r is 'ch' for chords only, 'all' for words with their chords. */
+
+const join = (a, b) => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) });
+const midY = r => (r.top + r.bottom) / 2;
+// The box around a word's letters, without its chord or the space after it.
+function letters(el) {
+  if (!el.matches('.w')) return el.matches('.body') && !el.textContent ? null : el.getBoundingClientRect();
+  let box = null;
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const t = walk.currentNode, text = t.data, end = text.trimEnd().length, start = text.length - text.trimStart().length;
+    if (end <= start || t.parentNode.closest('.ch')) continue;
+    const range = document.createRange(); range.setStart(t, start); range.setEnd(t, end);
+    const r = range.getBoundingClientRect(); box = box ? join(box, r) : join(r, r);
+  }
+  return box;
+}
+// Everything on a line that can be highlighted: its words, or its chords.
+const parts = (ln, kind) => (kind === 'ch' ? [...ln.querySelectorAll('.ch')].map(el => el.getBoundingClientRect()) : words(ln).map(letters)).map((r, i) => r && { ...join(r, r), i }).filter(Boolean);
+const closest = (list, x, y) => list.reduce((a, r) => { const d = gapTo(r, x, y); return !a || d < a.d ? { ...r, d } : a; }, null);
+
+// Works out what a stroke was meant to highlight. p holds screen points: x, y, x, y…
+function highlighted(p, page, song, em) {
+  const xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2), y = [...ys].sort((a, b) => a - b)[ys.length >> 1], all = lines(page.el);
+  const find = (x, y) => { let best = null; for (const ln of all) for (const kind of ['', 'ch']) { const c = closest(parts(ln, kind), x, y); if (c && (!best || c.d < best.d)) best = { ...c, ln, kind }; } return best; };
+  const mark = (ln, w, to, r) => { const at = Number(ln.dataset.i); return { at, w, to, line: lineMark(song.lines[at]), ...(r ? { r } : {}) }; };
+  let from = find(xs[0], ys[0]), until = find(xs.at(-1), ys.at(-1));
+  // Dragged down across rows: like selecting text, from the first word to the last.
+  if (from && until && Math.abs(ys.at(-1) - ys[0]) > em * 1.6 && Math.abs(midY(from) - midY(until)) > em * 1.6 && Math.min(from.d, until.d) < em * 1.2) {
+    if (ys[0] > ys.at(-1)) [from, until] = [until, from];
+    const r = from.kind === 'ch' ? 'all' : '', word = c => c.kind === 'ch' ? closest(parts(c.ln, ''), (c.left + c.right) / 2, c.bottom)?.i ?? 0 : c.i;
+    const a = all.indexOf(from.ln), b = all.indexOf(until.ln);
+    return all.slice(a, b + 1).map((ln, n) => { const last = words(ln).length - 1, w = n ? 0 : word(from), to = a + n === b ? word(until) : last; return mark(ln, Math.min(w, to), Math.max(w, to), r); });
+  }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), hit = [x0, (x0 + x1) / 2, x1].map(x => find(x, y)).filter(Boolean).sort((a, b) => a.d - b.d)[0];
+  if (!hit || hit.d > em * 1.2) return [];
+  const touched = kind => {
+    const row = parts(hit.ln, kind), near = kind === hit.kind ? hit : closest(row, (x0 + x1) / 2, y);
+    const over = near ? row.filter(r => Math.abs(midY(r) - midY(near)) < em * 0.6 && Math.min(x1, r.right) - Math.max(x0, r.left) > Math.min(r.right - r.left, em * 2) * 0.35) : [];
+    return over.length ? over : near ? [near] : [];
+  };
+  const got = touched(hit.kind), chords = hit.kind ? got : touched('ch'), sung = hit.kind ? touched('') : got;
+  // A stroke tall enough to cover both rows takes the words and their chords.
+  const both = chords.length && sung.length && Math.min(...ys) < midY(chords[0]) && Math.max(...ys) > midY(sung[0]) && midY(sung[0]) - midY(chords[0]) < em * 2;
+  const use = both ? sung : got;
+  return [mark(hit.ln, use[0].i, use.at(-1).i, both ? 'all' : hit.kind)];
+}
+// The bars for a highlight, one for each row its words sit on now.
+function barsFor(m, page, song, em) {
+  const ln = !page.n && page.el.querySelector(`.ln[data-i="${inkLine(m, song)}"]:not(.gap):not(.credit)`);
+  if (!ln) return [];
+  const all = parts(ln, m.r === 'ch' ? 'ch' : ''), top = all.at(-1)?.i ?? 0, w = Math.min(m.w, top), to = Math.min(m.to, top), rows = [];
+  const el = m.r === 'all' ? words(ln) : null;
+  for (const r of all) {
+    if (r.i < w || r.i > to) continue;
+    let box = r; if (el) for (const c of el[r.i].querySelectorAll('.ch')) box = join(box, c.getBoundingClientRect());
+    const row = rows.find(o => Math.abs(o.bottom - box.bottom) < em * 0.5);
+    if (row) Object.assign(row, join(row, box)); else rows.push({ ...box });
+  }
+  const pad = em * 0.12;
+  return rows.map(r => ({ left: r.left - pad, top: r.top, right: r.right + pad, bottom: r.bottom }));
+}
+const barEl = (r, base, color, em) => svg('rect', { x: (r.left - base.left).toFixed(1), y: (r.top - base.top).toFixed(1), width: (r.right - r.left).toFixed(1), height: (r.bottom - r.top).toFixed(1), rx: (em * 0.16).toFixed(1), fill: COLORS[color] || COLORS.yellow });
+
 // A smooth line through the points, by curving between their midpoints.
 function curve(p) {
   if (p.length < 4) return `M${p[0]} ${p[1]}l.01 0`;
@@ -48,9 +113,15 @@ const pathFor = (k, color, em) => svg('path', { fill: 'none', stroke: COLORS[col
 
 // Draws every mark that belongs on this page. Returns what's there, for the eraser.
 export function drawInk(page, homes, song, em) {
-  page.el.querySelector('.ink')?.remove();
-  const found = [], layer = svg('svg', { class: 'ink', 'aria-hidden': 'true' }), base = page.el.getBoundingClientRect();
+  for (const old of page.el.querySelectorAll('.ink')) old.remove();
+  const found = [], layer = svg('svg', { class: 'ink', 'aria-hidden': 'true' }), under = svg('svg', { class: 'ink under', 'aria-hidden': 'true' }), base = page.el.getBoundingClientRect();
   for (const home of homes) for (const m of home.ink || []) {
+    if (m.k === 'cue' || m.k === 'hot') continue;   // part of the line itself, see marks.js
+    if (!m.s) {
+      const bars = barsFor(m, page, song, em), g = svg('g', {});
+      g.append(...bars.map(r => barEl(r, base, m.c, em))); if (bars.length) { under.append(g); found.push({ home, m, bars: bars.map(r => ({ left: r.left - base.left, right: r.right - base.left, top: r.top - base.top, bottom: r.bottom - base.top })), el: g }); }
+      continue;
+    }
     const o = originOf(m, page, song, em);
     if (!o) continue;
     m.s.forEach((s, i) => {
@@ -58,8 +129,16 @@ export function drawInk(page, homes, song, em) {
       el.setAttribute('d', curve(px)); layer.append(el); found.push({ home, m, i, px, el });
     });
   }
-  page.el.append(layer);
+  page.el.prepend(under); page.el.append(layer);
   return found;
+}
+
+// There are no words to snap to on an original page, so a highlight that runs across is made level instead.
+function level(live, at) {
+  const p = live.p, xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2);
+  if (at.tool !== 'hl' || !at.page.n || Math.max(...xs) - Math.min(...xs) < (Math.max(...ys) - Math.min(...ys)) * 2) return p;
+  const y = [...ys].sort((a, b) => a - b)[ys.length >> 1];
+  return [Math.min(...xs), y, Math.max(...xs), y];
 }
 
 // Follows one pen or finger over the page. `pad` says what's being drawn on: { page, song, em, tool, color, home, homes, saved(home, before), blocked() }.
@@ -70,10 +149,16 @@ export function inkPad(view, takes, pad) {
   function erase(x, y) {
     const at = pad();
     for (const f of live.found) {
-      if (f.gone || !near(f.px, x, y, f.m.k === 'hl' ? at.em * 0.5 : 12)) continue;
+      if (f.gone || !(f.bars ? f.bars.some(r => gapTo(r, x, y) < 3) : near(f.px, x, y, f.m.k === 'hl' ? at.em * 0.5 : 12))) continue;
       if (f.home !== at.home) { live.other = true; continue; }
       f.gone = true; f.el.remove();
     }
+  }
+  // On a chart the highlighter shows the words it has caught while the pen is still moving.
+  const snap = at => highlighted(live.p.map((v, i) => v + (i % 2 ? live.base.top : live.base.left)), at.page, at.song, at.em);
+  function preview() {
+    const at = pad(); live.marks = snap(at);
+    live.g.replaceChildren(...live.marks.flatMap(m => barsFor(m, at.page, at.song, at.em)).map(r => barEl(r, live.base, at.color, at.em)));
   }
   view.addEventListener('pointerdown', e => {
     if (!takes(e) || live) return;
@@ -83,8 +168,9 @@ export function inkPad(view, takes, pad) {
     live = { id: e.pointerId, base: at.page.el.getBoundingClientRect(), p: [], page: at.page };
     const [x, y] = point(e); live.p.push(x, y);
     if (at.tool === 'erase') { live.found = drawInk(at.page, at.homes, at.song, at.em); erase(x, y); return; }
+    if (at.tool === 'hl' && !at.page.n) { live.g = svg('g', {}); at.page.el.querySelector('.ink.under')?.append(live.g); preview(); return; }
     const em = at.page.n ? (at.page.el.querySelector('canvas')?.getBoundingClientRect().width || 0) / PAGE_UNITS : at.em;
-    live.el = pathFor(at.tool, at.color, em || at.em); live.el.setAttribute('d', curve(live.p)); at.page.el.querySelector('.ink')?.append(live.el);
+    live.el = pathFor(at.tool, at.color, em || at.em); live.el.setAttribute('d', curve(live.p)); at.page.el.querySelector('.ink:not(.under)')?.append(live.el);
   });
   view.addEventListener('pointermove', e => {
     if (!live || e.pointerId !== live.id) return;
@@ -94,19 +180,26 @@ export function inkPad(view, takes, pad) {
       if (Math.hypot(x - live.p[n - 2], y - live.p[n - 1]) < 1.5) continue;
       live.p.push(x, y); if (live.found) erase(x, y);
     }
-    live.el?.setAttribute('d', curve(live.p));
+    if (live.g) preview();
+    live.el?.setAttribute('d', curve(level(live, pad())));
   });
   const drop = e => { if (live && e.pointerId === live.id) { const at = pad(); live = null; drawInk(at.page, at.homes, at.song, at.em); } };
   view.addEventListener('pointercancel', drop);
   view.addEventListener('pointerup', e => {
     if (!live || e.pointerId !== live.id) return;
-    const { p, base, found, other, page } = live, at = pad(); live = null;
+    const { base, found, other, page, marks } = live, at = pad(), p = level(live, at); live = null;
     if (page !== at.page) return;
     const before = at.home.ink || [];
+    if (marks) {
+      if (!marks.length) { drawInk(at.page, at.homes, at.song, at.em); return at.missed(); }
+      const covers = (n, m) => !m.s && m.k === 'hl' && inkLine(m, at.song) === n.at && (m.r || '') === (n.r || '') && m.w >= n.w && m.to <= n.to;
+      at.home.ink = [...before.filter(m => !marks.some(n => covers(n, m))), ...marks.map(m => ({ ...m, k: 'hl', c: at.color }))];
+      last = null; at.saved(at.home, before); return;
+    }
     if (found) {
       const gone = found.filter(f => f.gone);
       if (!gone.length) { if (other) at.blocked(); return; }
-      at.home.ink = before.map(m => { const out = new Set(gone.filter(f => f.m === m).map(f => f.i)); return out.size ? { ...m, s: m.s.filter((_, i) => !out.has(i)) } : m; }).filter(m => m.s.length);
+      at.home.ink = before.map(m => { const out = new Set(gone.filter(f => f.m === m).map(f => f.i)); return out.size && m.s ? { ...m, s: m.s.filter((_, i) => !out.has(i)) } : m; }).filter(m => m.s ? m.s.length : !gone.some(f => f.m === m));
       last = null; at.saved(at.home, before); return;
     }
     const xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2), box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];

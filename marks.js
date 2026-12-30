@@ -1,0 +1,55 @@
+// Cues beside a line, and chords that stand out. Both are kept with the drawings, on the song or on its place in a set.
+import { h } from './ui.js';
+import { inkLine, lineMark } from './store.js';
+import { alternates } from './alts.js';
+
+// Soft enough for a dark stage. The pill is a tint of its color, not the full thing.
+export const CUE_COLORS = { green: '#86dba6', teal: '#7fd6d0', blue: '#93bdf5', pink: '#eeaad0', red: '#f29a92', orange: '#f5b183', amber: '#f0d08a', gray: '#c3bfd4' };
+export const cueEl = (q, tag = 'div') => h(tag, { class: 'cue', style: `--q:${CUE_COLORS[q.c] || CUE_COLORS.gray}` }, q.t);
+
+const chordsOf = l => l.type === 'lyric' ? l.chords.map(c => c.sym) : l.type === 'chords' ? l.items.filter(x => x.c).map(x => x.c) : [];
+// Which chord a mark means now: the same one, or the nearest with its name if chords were added around it.
+function chordAt(m, l) {
+  const all = chordsOf(l);
+  if (all[m.i] === m.sym) return m.i;
+  const same = all.map((_, i) => i).filter(i => all[i] === m.sym);
+  return same.length ? same.reduce((a, b) => Math.abs(b - m.i) < Math.abs(a - m.i) ? b : a) : m.i < all.length ? m.i : -1;
+}
+// { cues: line → cues, hot: line → chord → 'auto' | 'on' | 'off', tags: line → words for a heading }. Later homes win.
+export function marksFor(song, homes, auto) {
+  const alts = auto ? alternates(song.lines) : { chords: new Map(), tags: new Map() }, cues = new Map(), hot = new Map();
+  const put = (at, i, v) => { if (!hot.has(at)) hot.set(at, new Map()); hot.get(at).set(i, v); };
+  for (const [at, set] of alts.chords) for (const i of set) put(at, i, 'auto');
+  for (const home of homes) for (const m of home.ink || []) {
+    if (m.k !== 'cue' && m.k !== 'hot') continue;
+    const at = inkLine(m, song); if (!song.lines[at]) continue;
+    if (m.k === 'cue') { if (!cues.has(at)) cues.set(at, []); cues.get(at).push(m); }
+    else { const i = chordAt(m, song.lines[at]); if (i >= 0) put(at, i, m.on ? 'on' : 'off'); }
+  }
+  return { cues, hot, tags: alts.tags };
+}
+// Puts the marks on lines that have just been built, before they're measured.
+export function dress(box, marks) {
+  for (const el of box.children) {
+    const at = Number(el.dataset.i), hot = marks.hot.get(at), cues = marks.cues.get(at), tag = marks.tags.get(at);
+    if (el.classList.contains('credit')) continue;
+    if (hot) el.querySelectorAll('.ch, .c').forEach((c, i) => { const v = hot.get(i); if (v === 'on') c.classList.add('hot'); else if (v === 'auto') c.classList.add('alt'); });
+    if (tag) el.append(h('span', { class: 'alt-tag' }, tag));
+    if (cues) { el.classList.add('noted'); el.append(...cues.map(q => cueEl(q))); }
+  }
+}
+// Tapping a line with a cue puts it there, or takes it off again. Returns false if it belongs to the other place and can't be changed from here.
+export function toggleCue(home, homes, song, at, q) {
+  const is = m => m.k === 'cue' && m.t === q.t && inkLine(m, song) === at, had = (home.ink || []).some(is);
+  if (!had && homes.some(o => o !== home && o.ink?.some(is))) return false;
+  home.ink = had ? home.ink.filter(m => !is(m)) : [...(home.ink || []), { at, line: lineMark(song.lines[at]), k: 'cue', t: q.t, c: q.c }];
+  return true;
+}
+// Tapping a chord makes it stand out, and tapping again puts it back. One the app marked by itself can also be turned off.
+export function toggleChord(home, homes, song, at, i, auto) {
+  const is = m => m.k === 'hot' && inkLine(m, song) === at && chordAt(m, song.lines[at]) === i;
+  const look = hs => marksFor(song, hs, auto).hot.get(at)?.get(i) || 'off', now = look(homes), rest = (home.ink || []).filter(m => !is(m));
+  const base = look(homes.map(o => o === home ? { ink: rest } : o)), round = base === 'auto' ? ['auto', 'on', 'off'] : base === 'on' ? ['on', 'off'] : ['off', 'on'];
+  const next = round[(round.indexOf(now) + 1) % round.length];
+  home.ink = next === base ? rest : [...rest, { at, line: lineMark(song.lines[at]), k: 'hot', i, sym: chordsOf(song.lines[at])[i], on: next === 'on' }];
+}
