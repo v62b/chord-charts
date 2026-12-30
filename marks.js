@@ -6,7 +6,7 @@ import { alternates } from './alts.js';
 // Soft enough for a dark stage. The pill is a tint of its color, not the full thing.
 export const CUE_COLORS = { green: '#86dba6', teal: '#7fd6d0', blue: '#93bdf5', pink: '#eeaad0', red: '#f29a92', orange: '#f5b183', amber: '#f0d08a', lime: '#c6dc8c', gray: '#c3bfd4' };
 // ⊘ means "don't play here". It's drawn, so it's bold and the same size on every device.
-function stop() {
+export function stop() {
   const NS = 'http://www.w3.org/2000/svg', el = document.createElementNS(NS, 'svg'), ring = document.createElementNS(NS, 'circle'), bar = document.createElementNS(NS, 'path');
   el.setAttribute('viewBox', '0 0 24 24'); el.setAttribute('class', 'stop'); el.setAttribute('role', 'img'); el.setAttribute('aria-label', "Don't play");
   for (const [k, v] of [['cx', 12], ['cy', 12], ['r', 9.5]]) ring.setAttribute(k, v);
@@ -34,6 +34,15 @@ export function marksFor(song, homes, auto) {
     else { const i = chordAt(m, song.lines[at]); if (i >= 0) put(at, i, m.on ? 'on' : 'off'); }
   }
   return { cues, hot, tags: alts.tags };
+}
+// What to expect at a line that's coming up: the cues on it (or on the line under it, for a heading with none), and whether to sit out.
+// Sitting out carries on through a section until another cue.
+export function opening(song, homes, at) {
+  const { cues } = marksFor(song, homes, false), none = q => /[⊘🚫]/u.test(q.t), here = cues.get(at) || (song.lines[at]?.type === 'section' && cues.get(at + 1)) || [];
+  let rest = here.some(none);
+  for (let i = at; !here.length && i >= 0; i--) { if (cues.has(i)) { rest = cues.get(i).some(none); break; } if (song.lines[i]?.type === 'section') break; }
+  // The sign itself takes the chord's place, so only the words of a "⊘ till Chorus" are left here.
+  return { rest, cues: here.map(q => ({ ...q, t: q.t.replace(/[⊘🚫]/gu, '').trim() })).filter(q => q.t) };
 }
 // Puts the marks on lines that have just been built, before they're measured.
 export function dress(box, marks) {

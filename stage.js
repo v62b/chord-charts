@@ -5,7 +5,7 @@ import { transpose, toNumber, numberBar, stepKey, parseKey, MAJOR_KEYS, MINOR_KE
 import { chordsIn } from './parse.js';
 import { openPdf } from './pdf.js';
 import { COLORS, drawInk, inkPad } from './ink.js';
-import { CUE_COLORS, cueEl, marksFor, dress, toggleCue, toggleChord } from './marks.js';
+import { CUE_COLORS, cueEl, marksFor, dress, stop, opening, toggleCue, toggleChord } from './marks.js';
 import * as db from './db.js';
 
 const root = document.getElementById('stage');
@@ -231,16 +231,17 @@ const stay = () => show(S.original || !song().lines.length ? S.page : { line: S.
 function comingUp(n) {
   const page = S.pages[n + 1]?.el, chord = page?.querySelector('.ch:not(.mark), .c');
   if (page) {
-    if (!chord) return [];
-    const top = page.querySelector('.ln:not(.gap)');
-    return [h('span', { class: 'what' }, 'Next page', top?.classList.contains('section') ? h('b', null, top.querySelector('.body').textContent) : null), h('span', { class: 'land' + (chord.matches('.hot, .alt') ? ' alt' : '') }, ...[...chord.childNodes].map(c => c.cloneNode(true)))];
+    const top = page.querySelector('.ln:not(.gap)'), { rest, cues } = top && !top.classList.contains('credit') ? opening(song(), inkHomes(), Number(top.dataset.i)) : { cues: [] };
+    if (!chord && !rest && !cues.length) return [];
+    return [h('span', { class: 'what' }, 'Next page', top?.classList.contains('section') ? h('b', null, top.querySelector('.body').textContent) : null), ...cues.map(q => cueEl(q, 'span')), rest ? h('span', { class: 'land rest' }, stop()) : chord && h('span', { class: 'land' + (chord.matches('.hot, .alt') ? ' alt' : '') }, ...[...chord.childNodes].map(c => c.cloneNode(true)))].filter(Boolean);
   }
   if (!S.set) return [];
   const s = song(S.i + 1);
   if (!s) return ['Last song'];
   const key = curKey(S.i + 1), capo = curCapo(S.i + 1);
+  const { rest, cues } = opening(s, inkHomes(S.i + 1), s.lines.findIndex(l => l.type !== 'gap'));
   const first = s.lines.flatMap(l => l.type === 'chords' ? l.items.map(i => i.c) : (l.chords || []).filter(c => !c.mark).map(c => c.sym)).find(Boolean);
-  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : '') + (capo ? `, capo ${capo}` : ''))), first ? chordEl(first, s.key, shapeKey(S.i + 1), 'land') : null].filter(Boolean);
+  return [h('span', { class: 'what' }, 'Next song', h('b', null, s.title + (key ? ` in ${pretty(key)}` : '') + (capo ? `, capo ${capo}` : ''))), ...cues.map(q => cueEl(q, 'span')), rest ? h('span', { class: 'land rest' }, stop()) : first ? chordEl(first, s.key, shapeKey(S.i + 1), 'land') : null].filter(Boolean);
 }
 function place(n) {
   S.page = n;
@@ -359,7 +360,7 @@ const noteBy = () => seg([['type', 'Type'], ['cue', 'Cues'], ['chord', 'Chords']
 // With Pencil in hand, fingers and palms turn pages instead of leaving marks.
 const inkTakes = e => sketching() && (e.pointerType !== 'touch' || state.settings.finger);
 const inkHome = () => S.set && state.settings.noteWhere === 'set' ? S.items[S.i] : song();
-const inkHomes = () => S.set ? [song(), S.items[S.i]] : [song()];
+const inkHomes = (i = S.i) => S.set ? [song(i), S.items[i]] : [song(i)];
 function showInk() { const p = S.pages[S.page]; if (p?.el.isConnected) drawInk(p, inkHomes(), song(), curSize()); }
 function keepInk(home) {
   if (!home.ink?.length) delete home.ink;
